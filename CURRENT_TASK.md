@@ -1,284 +1,120 @@
-# CURRENT_TASK: 낙차 대장 화면 (1단계 — 조회 전용)
+# CURRENT_TASK: 노조 분석 페이지 (/union-stats)
 
-## 작업 목표
+> 상태: **구현 완료 · 배포 후 사이트 확인 대기** (2026-12-15 OK 받고 작업)
+>
+> 검증 결과 (클라우드 작업 환경):
+> - tsc 통과 / lint: 새 파일 오류 0 (기존 master 오류 80개는 그대로, 이번 변경과 무관) / check:guards 통과
+> - build: Google Fonts·Supabase 접속이 막힌 환경이라 글꼴 가짜 응답 + 가짜 env 로 `next build --webpack` 통과. /api/union-stats(ƒ), /union-stats(○) 생성 확인
+> - 로컬 서버 curl: GET 405 / 비밀번호 없음·틀림 401 / auth 200 / 잘못된 연도 400
+> - 탭① 숫자: 코드와 같은 규칙의 SQL 로 완료 기준과 전부 일치
+> - 탭②: SQL 로 일치 확인. **API(PostgREST 임베드 조회)를 실제 DB에 붙인 확인은 못 함** — 이 환경에서 supabase.co 접속 차단. 배포 후 사이트에서 987경주 확인 필요
+> - 새 코드의 한글 단어 전부를 union_affiliation 이름과 대조 → 실명 0건
+> 작성: 2026-12-15 / 기준 커밋 5c853ae (origin/master 최신)
+> plan-agent.mjs 는 ANTHROPIC_API_KEY(.env.local) 가 이 작업 환경에 없어 실행하지 못했고, 같은 항목으로 직접 작성함.
 
-날짜별·구장별로 낙차/사고/실격 선수를 **조회 전용**으로 보여주는 관리자 화면을 추가한다.
-선수는 `racer_id`로 확정 식별하고, 각 날짜·구장의 경주 수·선수 행 수를 함께 노출해
-"사고 0건"이 실제 무사고인지 수집 실패인지 구분할 수 있게 한다.
-2단계(통장 캡처 AI 판독 → 사람 확인 → 저장)를 막지 않는 데이터 구조를 1단계에서 미리 잡는다.
+## 1. 작업 목표
 
-### 승인된 결정 (2026-10-12)
+`public.union_affiliation`(593행, 이미 입력 완료 — **다시 만들지 않음**)을 기반으로
+비밀번호로 보호되는 노조 분석 화면 `/union-stats` 를 만든다. 탭 4개:
 
-1. 경로는 **`/admin/falls`** (인증 일관성 — `verifyAdmin` 쿠키 방식 재사용)
-2. **Header 메뉴에는 추가하지 않는다.** `/vault` 화면에 링크만 추가
-3. 건강검진 제안 4번 포함 — **출주표는 있는데 결과가 없는 날짜·구장을 경고 줄로 표시**
-4. 1단계 범위는 계획서대로 유지. **수집 스크립트와 워크플로는 수정하지 않는다**
+1. 등급별 노조 비율 (2027상 등급 있는 585명)
+2. 광명 우수 편성 분석 (연도 선택, 기본 2026)
+3. 선수별 분류 (593명, 필터·검색)
+4. 1노조 권역별 명단
 
-### 1단계 범위 밖 (명시적 제외)
+## 2. 사전 확인 결과 (2026-12-15 SQL 실측 — 지시서 검증값과 전부 일치)
 
-- 통장 캡처 업로드, AI 판독, 지급 건 저장/수정 (= 2단계)
-- 로그인 방식 변경 (쿠키에 비밀번호 원문 저장 문제는 그대로 둔다)
-- RLS 정책 변경
-- `scripts/` 수집 스크립트, `.github/workflows/` 수정
-- 누락 구간(2026-08-28 부산·창원, 09-11 광명, 10-11 광명) 재수집
-
----
-
-## 사전 확정된 사실 (조사 완료 — 재확인 불필요)
-
-| 항목 | 확인 결과 |
+| 항목 | 실측 |
 |---|---|
-| 낙차·사고 | `race_results.withdrawal` (타선수로낙차/상호접촉낙차/스스로낙차/타선수를낙차 + …사고 4종 + 경주기권/사고기권) |
-| 실격 | `race_results.disqualified` = `'1'` 또는 `'2'` (건수형) |
-| 골인 후 특이 | `race_results.finish` (사고입/골인후낙차/낙활입/낙재입/낙휴입/골인후사고) |
-| 완주 실패 | `race_results.rank IS NULL` (4,614행, 전부 withdrawal 또는 disqualified 동반) |
-| **빈값 표기 2종** | 광명 계열 `'-'`·`'::'` / 창원·부산 계열 `NULL` → **둘 다 빈값 처리 필수** |
-| 선수 식별 | `race_results`에 `racer_id` **없음** (`name` 텍스트만). 동명이인 11명 존재 |
-| racer_id 경로 | `decision_card_entries.racer_id` ← `(date, venue, race_no, back_no)` 조인. racer_id NULL 비율 0.00% |
-| 조인 키 유일성 | `races` UNIQUE(year,round,day,race_no,venue) / `race_results` UNIQUE(race_id,back_no) / `decision_card_entries` UNIQUE(dc_race_id,back_no) |
-| `races.round` 타입 | **text** (smallint 아님) — 숫자 비교·정렬 주의 |
-| 인증 재사용 대상 | `verifyAdmin()` — `src/lib/auth/verify-admin.ts`, 쿠키 `interview_admin_token`, env `INTERVIEW_ADMIN_PASSWORD` |
-| 로그인 엔드포인트 | `POST /api/interview/admin/auth` (비밀번호) / `GET` 같은 경로 (인증 상태) |
-| 페이지네이션 헬퍼 | `fetchAllRows(query, { orderedBy })` — `src/lib/supabase.ts:81`. 정렬은 호출자가 `.order()` 로 직접 건다 |
-| 참고 패턴 | `src/app/api/admin/vote-results/route.ts` (verifyAdmin + createAdminClient) |
-| UI 컴포넌트 | `src/components/ui/` — badge, button, card, input, select, table, tabs 등 |
+| union_affiliation 행 수 | 593 (PK racer_id) |
+| union_label | 1노조 345 / 2노조 231 / 3노조 7 / 미가입 10 |
+| camp | '1' 352 / '2' 241 / null 0 |
+| union1_branch 있음 | 340 (권역 값 38종) |
+| is_estimate | 5 |
+| grade_2027h1 있음 | 585 (값: SS,S1~S3,A1~A3,B1~B3) |
+| 2026 광명 race_type | 선발/선발결승/선발준결/**우수 987**/우수결승 48/우수준결 15/특선… → `eq('race_type','우수')` 로 정확히 987 |
+| 2026 광명 기간 | 2026-01-02 ~ 2026-12-13 |
+| 우수 구성(1진영:2진영) | 4:3 682 · 3:4 219 · 0:7 42 · 7:0 27 · 3:3 11 · 5:2 3 · 2:5 2 · 0:6 1 → 합 987 |
+| 미상(union_affiliation 없음) | 0 |
+| 2진영 자리 | 3,271 ÷ 6,897 = 47.4% |
+| FK | races.page_id→pages, entries.dc_race_id→races (임베드 조인 가능) |
 
----
+※ 기존 `/api/data/union-stats`(공개, racer_profiles.union_type 기반)·`/data/union-battle` 은 **별개 기능이며 건드리지 않는다.** 이름이 비슷하므로 새 API 경로는 지시서대로 `/api/union-stats`(data 밑 아님).
 
-## 구현 단계
+## 3. 구현 단계
 
-### Step 1. 분류 로직 단일 모듈 — `src/lib/falls.ts` (신규)
+### 3-1. API `src/app/api/union-stats/route.ts` (신규)
+- `/api/records` 와 같은 구조: `POST { action, password, ... }`
+  - `RECORDS_PASSWORD` 미설정 → 500, 불일치 → 401. **모든 action 이 이 관문 뒤**에 있음.
+  - `GET` 등 다른 메서드는 export 하지 않음 → 405. 비밀번호 없이 데이터가 나가는 경로 없음.
+  - `export const dynamic = "force-dynamic"` (빌드 시점 실행·캐시 방지)
+- `createAdminClient()` 만 사용(서버 전용). 클라이언트에서 Supabase 직접 조회 없음.
+- action:
+  - `auth` → `{ ok: true }`
+  - `summary` → 탭① 표 2개(등급 × 노조 인원, 등급 × 진영 인원) + 미부여 인원 노조별 + 추정 인원. **집계는 서버에서** 하고 숫자만 내려보냄. 소계(특선 SS~S3 / 우수 A1~A3 / 선발 B1~B3)·합계 포함.
+  - `formation` (year) → 탭②. year 는 정수·2000~현재연도 검증, 아니면 400.
+    - 조회: `decision_card_races` 를 `decision_card_pages!inner(date,round,day,venue,year)` + `decision_card_entries(racer_id,is_absent)` 임베드로 가져옴. 필터 `pages.venue='광명'`, `pages.year=year`, **`race_type eq '우수'`** (like 금지).
+    - `fetchAllRows(... .order('id'), { orderedBy: 'id' })` — races.id 고유.
+    - 선수 판정: `is_absent === true` 제외(null 은 출전으로 취급 — SQL `coalesce(false)` 와 동일 결과 확인함). camp '1'/'2' 로 세고, **union_affiliation 에 없거나 camp 가 비면 "미상"** 으로 따로 셈(1진영 처리 금지).
+    - 응답: 경주 수, 구성별(`c1:c2`, 미상 있으면 `c1:c2+미상n` 으로 별도 키) 경주 수, 7명/6명/기타 인원 구분, 2진영 자리 비율(전체 / 7:0·0:7 제외), 7:0·0:7 경주 목록(날짜·회차·일차·경주번호), 미상 인원 합계, 데이터 기간(min~max date).
+    - 임베드 entries 개수는 경주당 최대 7~9 → PostgREST 기본 limit 영향 없음.
+  - `racers` → 593행 전체(탭③④용). `fetchAllRows(... .order('racer_id'), { orderedBy: 'racer_id' })`. updated_at 은 제외.
+- 공통 헬퍼: union_affiliation 전체 조회 함수 1개(summary/formation/racers 가 공유).
+- 데이터 건수 방어: summary/racers 응답에 `count` 를 넣어 화면에 "총 N명" 으로 표시 → 잘림이 눈에 보이게.
 
-- `isBlank(v)` — `v == null || v === '-' || v === '::' || v.trim() === ''`
-- `classifyFall(row)` → `{ fallType, isDisqualified, finishNote }`
-  - `fallType`: `'낙차' | '사고' | null` (`withdrawal` 문자열에 `낙차` / `사고`·`기권` 포함 여부)
-  - `isDisqualified`: `disqualified` 비어있지 않음 → **낙차와 별도 필드** (요청 사항)
-  - `finishNote`: `finish` 비어있지 않으면 그 값 (완주 후 낙차 — 성격이 다르므로 분리)
-- `isFallCandidate(row)` — `rank IS NULL` 또는 위 3개 중 하나라도 값 있음
-- `fallEventKey({date, venue, raceNo, backNo, racerId})` → 안정 문자열 키.
-  **2단계 지급 건이 참조할 식별자**이므로 형식을 바꾸지 말 것
+### 3-2. 화면 `src/app/union-stats/page.tsx` (신규, "use client")
+- `/records` 와 같은 로그인: 비밀번호는 React state 에만 보관(localStorage·쿠키 없음), 401 → "비밀번호가 틀렸습니다".
+- 로그인 후 `summary` + `racers` 를 받고, 탭② 진입/연도 변경 시 `formation` 호출.
+- 상단 공통 안내문: "노조 분류는 2026.12.14 사무국 확정 기준. 2026년 경주 전체에 그대로 적용하므로 연중 가입·탈퇴는 반영되지 않음."
+- 탭: 기존 `src/components/ui/tabs.tsx` 사용. 표: `table.tsx`.
+- 탭①: 등급 행(SS,S1,S2,S3,특선소계,A1~A3,우수소계,B1~B3,선발소계,합계) × 1노조/2노조/3노조/미가입 인원·% 표 + 같은 행 × 진영1/진영2 표. 메모: 미부여 8명(1노조 7, 2노조 1)·31기 신인 5명 1노조 추정 — **숫자는 API 값으로 표시**(하드코딩 안 함).
+- 탭②: 연도 선택(기본 2026) → 구성별 경주 수·비율 표(4:3, 3:4, 7:0, 0:7, 5:2, 2:5, 6명 경주 행 묶음, 그 외 구성이 생기면 "기타"로 자동 표시), 2진영 자리 비율 2줄, 7:0·0:7 목록, 미상 인원, 참고 계산 블록(2027 우수 144:126 → 7명 중 3.73:3.27 → 995경주면 약 730:265 — 이 줄은 탭① 2027 우수 진영값으로 계산해 표시).
+- 탭③: 593명 표(이름, 선수번호, 2026하·2027상 등급, 노조, 진영, 1노조 권역, 근거(source/note), 추정 여부) + 노조·진영·등급 필터 + 이름 검색. 등급 정렬은 낮→높 원칙에 맞춰 B→A→S 순 선택지.
+- 탭④: union1_branch 별 인원·이름(2027상 등급) 목록 + 출처 문구: 한국경륜선수노조 네이버 블로그 「권역(지부) 소개」(2024.3.6 작성 후 수정본), 2026.12.14 캡처 추출. "강남신사"는 꼬리표가 흐려 추정.
+- 모든 조회는 실패 시 빨간 에러 문구로 표시(무음 실패 금지).
 
-### Step 2. 조회·집계 — `src/lib/falls-query.ts` (신규)
+### 3-3. `src/components/Header.tsx`
+- `{ label: "문서함", href: "/records" }` 바로 뒤에 `{ label: "노조 분석", href: "/union-stats" }` 1줄 추가.
 
-1. **후보 행**: `race_results` + `races`(기간·구장 필터) → `isFallCandidate`
-2. **racer_id 부착**: `decision_card_entries` + `decision_card_races` + `decision_card_pages` 를
-   `(date, venue, race_no, back_no)` 로 매칭
-   - 매칭 실패는 **버리지 않고** `racerId: null`, `matched: false` 로 내려보낸다
-3. **분모 집계**: `(date, venue)` 별 `raceCount`, `entryCount`
-4. **경고 집계 (결정 3)**: `(date, venue)` 별 `출주표 엔트리 수` vs `결과 행 수` 비교 →
-   `missingResults > 0` 이면 경고. 반대 방향(`결과만 있음`)도 `missingEntries` 로 함께 낸다
-5. 1,000행 초과 가능 경로는 전부 `fetchAllRows(..., { orderedBy })`. `.order()` 는 호출자가 직접
+## 4. 변경될 파일
 
-### Step 3. API — `src/app/api/admin/falls/route.ts` (신규)
-
-- `GET ?from=YYYY-MM-DD&to=YYYY-MM-DD&venue=광명|창원|부산|all`
-- 기간 상한 **92일** (초과 시 400) — 함수 타임아웃 방지
-- `withAdmin()` 래퍼로 내보낸다
-- `createAdminClient()` (service role, 서버 전용)
-- 응답: `{ range, rows[], totals[], warnings[] }`
-
-### Step 4. 인증 누락 방지 (요청 사항)
-
-**4-1. `src/lib/auth/with-admin.ts` (신규)** — `withAdmin(handler)` 고차 래퍼.
-인증이 export 구조의 일부가 되어 "빼먹을 자리"를 없앤다.
-기존 라우트는 **건드리지 않는다** (동작 변경 금지).
-
-**4-2. `scripts/check-admin-guards.mjs` (신규)** — `**/api/**/admin/**/route.ts` 를 훑어
-`withAdmin` / `verifyAdmin` / `verifyAdminAuth` 중 아무것도 없으면 exit 1 + 파일명 출력.
-의도적 예외는 파일 상단 `// admin-guard: public` 주석으로만 허용.
-`package.json` 에 `check:guards` 등록.
-
-**4-3. 화면 게이팅** — `GET /api/interview/admin/auth` 로 상태 확인, 미인증이면 비밀번호 폼.
-화면 게이팅은 UX용이고 **실제 차단은 라우트에서만** 이뤄진다.
-
-### Step 5. 화면 — `src/app/admin/falls/page.tsx` (신규)
-
-- 기간·구장 필터 (기본: 최근 30일, 전 구장)
-- **경고 줄 (결정 3)**: `⚠️ 2026-09-11 광명 — 출주표 112행 / 결과 0행 (결과 누락)`
-- **날짜·구장 헤더**: `2026-10-10 · 광명 — 16경주 / 112행 / 낙차 2건`
-  - 사고 0건이어도 분모를 반드시 함께 표시
-  - 경주수 0 → `데이터 없음(수집 미확인)` 으로 **다르게** 표시
-- 선수 행: 경주 / 차번 / 선수명 / racer_id / 착순 / **낙차·사고 배지** / **실격 배지(별도)** / 골인후 메모
-- `matched: false` → `racer_id 미확정` 경고 표시 (숨기지 않는다)
-- **2단계 자리**: `지급` 열을 `—` 로 고정 표시
-
-### Step 6. `/vault` 에 링크 추가 (결정 2)
-
-`src/app/vault/page.tsx` 헤더 영역(`대납 입력` 제목 줄)에 `/admin/falls` 링크 버튼 1개.
-Header.tsx 는 **수정하지 않는다**.
-
-### Step 7. 검증
-
-1. `npx tsc --noEmit` → `npm run lint` → `npm run check:guards` → `npm run build`
-2. **교차검증** (이미 SQL로 확정한 값과 화면 값 일치 확인)
-   - 2025-07-11 광명 → 4건 (김규윤·김범중·이상경·황무현)
-   - 2025-07-12 → 광명 2건 + 창원 1건(박민오: `withdrawal`만, `finish`/`disqualified`는 NULL)
-   - 2025-05-02 / 06-07 / 06-14 → 0건 + 경주 28·행 194~196 표시
-   - 부산 2025 월별 → 2/6/13/11/1/9/10/9/1/12/11/4
-   - **경고 줄**: 2026-09-11 광명(112/0), 2026-08-28 부산·창원(42/0), 2026-09-19 창원(1행)
-3. 미인증 `curl /api/admin/falls` → 401
-4. `check:guards` 가 가드 없는 더미 라우트를 실제로 잡는지 1회 확인
-5. `node scripts/review-agent.mjs` → `eval-agent.mjs` → `monitor-agent.mjs`
-
----
-
-## 변경될 파일 목록
-
-| 파일 | 구분 |
+| 파일 | 변경 |
 |---|---|
-| `src/lib/falls.ts` | 신규 — 분류 규칙·빈값 판정·이벤트 키 |
-| `src/lib/falls-query.ts` | 신규 — 조회·racer_id 조인·분모·경고 집계 |
-| `src/lib/auth/with-admin.ts` | 신규 — 인증 래퍼 |
-| `src/app/api/admin/falls/route.ts` | 신규 — GET |
-| `src/app/admin/falls/page.tsx` | 신규 — 화면 |
-| `scripts/check-admin-guards.mjs` | 신규 — 가드 검사 |
-| `package.json` | 수정 — `check:guards` 1줄 |
-| `src/app/vault/page.tsx` | 수정 — 링크 1개 |
+| `src/app/api/union-stats/route.ts` | 신규 |
+| `src/app/union-stats/page.tsx` | 신규 |
+| `src/components/Header.tsx` | 메뉴 1줄 추가 |
+| `CURRENT_TASK.md` | 이 계획서 |
 
-DB 스키마 변경 **없음**. 기존 라우트·인증 로직·수집 스크립트·워크플로 수정 **없음**.
+DB·마이그레이션·scripts/·workflows 변경 없음.
 
----
+## 5. 완료 기준 (검증 가능한 숫자)
 
-## 완료 기준
+- 탭①: S 82(19/58/1/4, 진영 23:59) · A 270(142/121/3/4, 144:126) · B 233(177/51/3/2, 178:55) · 합계 585(338/230/7/10, 345:240). 2노조: SS5 S1 19 S2 20 S3 14 A1 58 A2 38 A3 25 B1 17 B2 17 B3 17.
+- 탭②(2026): 987경주 / 4:3 682, 3:4 219, 7:0 27, 0:7 42, 5:2 3, 2:5 2 / 6명 3:3 11, 0:6 1 / 2진영 3,271÷6,897=47.4% / 미상 0 / 0:7 은 7회차(2.13~15) 12경주, 26회차(6.26~28) 8경주.
+- 탭③ 593명, 탭④ 권역 합 340명.
+- `npx tsc --noEmit` / `npm run lint` / `npm run build` / `npm run check:guards` 통과.
+- 비밀번호 없이·틀린 비밀번호로 POST → 401, GET → 405 (curl 확인).
+- 코드·JSON·테스트에 실명 0건: `git diff` 에 대해 union_affiliation 이름 목록으로 grep 해서 0건 확인.
 
-- [ ] 기간·구장 필터로 목록이 나오고 **낙차와 실격이 시각적으로 구분**된다
-- [ ] 모든 행에 `racer_id`가 붙고, 미확정 행은 숨지 않고 경고로 표시된다
-- [ ] 날짜·구장마다 경주 수·선수 행 수가 보이고, 0건과 데이터 없음이 구분된다
-- [ ] **출주표 있음 / 결과 없음 날짜·구장이 경고 줄로 표시된다**
-- [ ] 빈값 `'-'`와 `NULL`이 모두 빈값 처리된다 (2025-07-12 창원 박민오 행으로 검증)
-- [ ] 미인증 API 호출이 401
-- [ ] `check:guards` 가 가드 없는 admin 라우트를 실제로 잡아낸다
-- [ ] tsc / lint / build 통과
-- [ ] 교차검증 수치 전부 일치
+## 6. 예상 위험 요소
 
----
+1. **푸시 권한**: 이 작업 환경(클라우드)에서는 GitHub 푸시가 거부됨(Claude GitHub App 미설치). → 커밋까지 만들고 패치 파일로 전달하거나, 태양님 PC의 Claude Code 에서 pull/push 해야 할 수 있음.
+2. **배포 후 확인**: RECORDS_PASSWORD 를 제가 모르므로 사이트 숫자 확인은 태양님이 직접 하거나 비밀번호를 받아야 함. 대신 같은 숫자를 SQL 로 대조해 둠.
+3. 로컬에 `.env.local` 이 없어 `npm run build` 는 env 없이 돌림 → 새 라우트는 요청 시점에만 env 를 읽으므로 빌드 영향 없음(확인 예정).
+4. **분류 기준이 두 개가 됨 (승인: 이번 작업은 분리, 기존 화면은 그대로)**
+   - 기존 `/data/union-battle`·`/data/racer-search`(→ `/api/data/union-stats`)는 `racer_profiles.union_type` 기준이고, pkru 외 전부(korru·빈값·미매칭)를 1노조로 셈. 이름으로 매칭.
+   - 새 `/union-stats` 는 `union_affiliation`(2026.12.14 확정) 기준.
+   - 선수번호로 대조하면 593명 중 약 27명이 다름: 3노조 7(기존=1노조), 미가입 6(기존=1노조), 2노조 14(프로필 없음 → 기존=1노조일 가능성). 기존은 이름 매칭이라 실제 차이는 다소 다를 수 있음.
+   - → 사이트 안에서 두 화면 숫자가 다르게 보임. 기존 화면을 새 기준으로 바꾸는 것은 **별도 작업**.
+5. 탭②는 연도마다 경주 ~1,000건 + 임베드 entries 를 읽음 → 응답 1~2초 예상. 캐시는 넣지 않음(비밀번호 보호 데이터라 공유 캐시 금지).
 
-## 예상 위험 요소
+## 7. 실수할 수 있는 부분 (지시서 4번 + 추가)
 
-1. **`'-'` vs `NULL` 혼재** — `withdrawal <> '-'` 만 쓰면 창원·부산 행이 전부 누락. 에러 없이 틀린다.
-   → `isBlank()` 단일 함수로만 판정, 2025-07-12 창원 행으로 회귀 검증
-2. **1,000행 제한** — 기간을 넓히면 후보·엔트리 조회가 잘린다. → `fetchAllRows` + 고유키 `.order()`
-3. **동명이인 11명** — 이름 조인 금지. `(date,venue,race_no,back_no)` 키 조인만
-4. **조인 실패 행 소실** — INNER JOIN 쓰면 사고가 대장에서 사라진다. → LEFT 조인 + `matched`
-5. **부산 5·9·12월 0건** — 5개 독립 필드가 일관되게 "DNF 없음"을 가리켜 수집 결함은 아니지만
-   원본 대조는 안 됐다. 화면에 단정적 문구를 쓰지 않는다
-6. **수집 실행 시각 미기록** — `updated_at` 없음. `max(races.date)`를 "최종 데이터 일자"로만 표기, "최신" 금지
-7. **service role 노출** — 인증 래퍼가 빠지면 전 선수 사고 이력이 공개된다. → Step 4 두 겹 방지
-
----
-
-## 실수할 수 있는 부분
-
-- `/vault/falls` 에 두고 싶어지지만 **비밀번호가 둘이 된다** (`VAULT_PASSWORD` ≠ `INTERVIEW_ADMIN_PASSWORD`).
-  경로는 `/admin/falls` 로 확정됐다
-- `races.round` 는 **text**. 숫자 비교·정렬 주의
-- `rank IS NULL` 을 "낙차"로 단정 금지 — 실격만 있는 행도 NULL이다
-- `finish` 값이 있는 행은 **완주 후 낙차**(착순 존재)로 성격이 다르다. 합계에 섞지 말 것
-- 2단계 대비: 지급 상태를 `race_results` 에 컬럼으로 붙이려는 유혹 → **금지**.
-  수집 스크립트가 upsert로 덮어쓸 수 있다. 2단계 지급 건은 `fallEventKey` 를 참조하는 **별도 테이블**로
-- Header.tsx 에 메뉴를 추가하지 말 것 (결정 2)
-
----
-
-## 2단계를 막지 않기 위한 구조 결정
-
-1. **1단계는 전부 파생 조회** — 테이블을 만들지 않는다. 2단계가 어떤 저장 모델을 택해도 충돌 없음
-2. **안정 식별자 `fallEventKey = (date, venue, race_no, back_no, racer_id)`** 를 1단계에서 확정,
-   API 응답의 `key` 필드로 내려보낸다
-3. 2단계 테이블은 `status: pending|confirmed|rejected` + `source: ocr|manual` + 캡처 참조 형태를 예상.
-   1단계 API는 이 상태를 **표시만** 할 수 있게 `지급` 열을 비워 둔다
-4. OCR 입력은 `/api/vault`(`daenap`)의 **비공개 버킷 + 서명 URL + 고아 파일 삭제** 패턴을 그대로 따른다
-5. `daenap` 성격분류에 **`낙차위로금`이 이미 존재** — 새 분류를 만들지 말고 이 항목에 연결
-
----
-
-## 상태
-
-**1단계 완료** — 2026-10-12
-
-### 검증 결과
-
-| 항목 | 결과 |
-|---|---|
-| `npx tsc --noEmit` | 통과 |
-| `npm run lint` | 신규 파일 지적 0건 (기존 경고 82건은 손대지 않음) |
-| `npm run check:guards` | 통과. admin 라우트 21개 검사, 의도적 공개 1건(로그인 엔드포인트) |
-| 가드 검사 작동 확인 | 가드 없는 더미 라우트를 실제로 잡고 exit 1 (확인 후 더미 삭제) |
-| `npm run build` | 통과. `/admin/falls`(static), `/api/admin/falls`(dynamic) 생성 |
-| `npm run verify:falls` | **22개 단정 전부 통과** |
-| 미인증 `GET /api/admin/falls` | **401** (기간 상한 검사보다 인증이 먼저 걸린다) |
-
-### 교차검증 통과 내역
-
-- 2025-07-11 광명 4건(김규윤·김범중·이상경·황무현), 분모 16경주/112행, racer_id 전부 확정
-- 2025-07-12 광명 2건 + 창원 1건. 박민오 = 낙차/실격없음/골인후없음 (**NULL 빈값 처리 검증**)
-- 김용규 = 착순 4 + 골인후낙차 + fallType null (**완주 후 낙차 분리 검증**)
-- 2025-05-02 / 06-07 / 06-14 → 사고 0건 + 분모 28경주 / 196·195·194행
-- 부산 2025 월별 → 2/6/13/11/1/9/10/9/1/12/11/4 일치
-- 경고 6건 탐지: 2026-08-23 부산·창원(출주표 누락), 08-28 부산·창원(결과 누락),
-  09-11 광명(결과 누락 112/0), 09-19 창원(부분 누락 1행)
-- 2026-10-11 광명은 출주표·결과 모두 없어 그룹에 나타나지 않음 (개최 미확정 — 경고로도 안 뜬다)
-
-### 계획과 달라진 점
-
-1. **`scripts/verify-falls-ledger.ts` 추가** (계획 파일 목록에 없던 신규).
-   완료 기준의 교차검증을 재실행 가능하게 만들었다. `npm run verify:falls`
-2. **`src/app/api/interview/admin/auth/route.ts` 에 주석 4줄 추가**.
-   가드 검사가 로그인 엔드포인트를 잡았는데, 로그인은 인증을 요구할 수 없으므로
-   `// admin-guard: public` 예외 선언을 달았다. **동작 변경 없음**
-3. `Button` 에 `asChild` 가 없어 링크는 `buttonVariants()` + `next/link` 로 처리
-
-### 미실행
-
-`review-agent` / `eval-agent` / `monitor-agent` — 세 스크립트 모두
-`ANTHROPIC_API_KEY` 를 요구하는데 `.env.local` 에 없다(`OPENAI_API_KEY` 만 있음).
-키를 추가하면 그대로 실행 가능하다.
-
-### 1-b단계 (2026-10-12 승인 후 추가 완료)
-
-예정표에 있는데 출주표·결과가 **둘 다 없는** 날짜를 경고로 추가했다.
-기존 "대조" 경고는 출주표가 있을 때만 작동해, 출주표부터 실패한 날은
-아무 경고도 뜨지 않았다 (2026-10-11 광명).
-
-| 결정 | 내용 |
-|---|---|
-| 4일차 3건 | 숨기지 않고 **회색 라벨 + "확신 낮음"** 으로 표시 (실측 4건 중 3건 미개최. 아예 빼면 진짜 놓친 4일차가 영구히 안 보인다) |
-| 미래일 | 오늘과 미래는 평가 제외. 예정표에 연말까지 36일이 있어 안 거르면 경고가 쏟아진다 |
-| 광명 한정 | `race_schedule` 에 venue 컬럼이 없고 광명 일정만 있다 → 화면에 고정 문구로 명시 |
-| 2026 한정 | 예정표 적재가 2026년뿐 → 범위 밖이면 `예정일 대조 불가` 를 띄운다 (조용히 0건 금지) |
-| `four_day_rounds` | 2016~2025만 있고 2026 없음. 개최된 2026-03-02(round 9 day 4)도 미등록 → **4일차 필터로 쓸 수 없다** |
-
-변경 파일 3개: `src/lib/falls-query.ts`, `src/app/admin/falls/page.tsx`,
-`scripts/verify-falls-ledger.ts`. 수집 스크립트·워크플로·DB·인증 변경 없음.
-
-검증: 신규 18개 + 기존 22개 = **40개 단정 전부 통과**.
-tsc / lint / check:guards / build 통과.
-
-탐지 결과 (2026-08-17 ~ 10-11 조회 시 경고 9건):
-- `예정일 전체 누락` 1건 — **2026-10-11 광명 (40회 3일차)**
-- `예정표 4일차(미개최 가능)` 2건 — 2026-08-17, 2026-10-05 (회색·확신 낮음)
-- 기존 대조 경고 6건 유지 — 08-23 부산·창원, 08-28 부산·창원, 09-11 광명, 09-19 창원
-
-### 다음 단계로 넘긴 것 (이번에 손대지 않음)
-
-**광명 2026년 결과 누락 16일** — 출주표는 있는데 `races`/`race_results` 가 없다.
-기존 "결과 누락" 경고가 잡는 유형이지만 기본 조회창(30일) 밖이라 화면에서는 안 보인다.
-재수집은 별도 계획으로 진행한다.
-
-```
-2026-06-05, 06-06, 06-07   (23회 1~3일차)
-2026-06-12, 06-13, 06-14   (24회 1~3일차)
-2026-06-19, 06-20, 06-21   (25회 1~3일차)
-2026-07-04 (27회 2일차), 07-10 (28회 1일차)
-2026-07-24, 07-25 (30회 1~2일차)
-2026-07-31, 08-01 (31회 1~2일차)
-2026-09-11 (37회 1일차)
-```
-6월은 3개 회차(9일) 연속으로 비어 있다.
-
-### 2단계 인수 지점
-
-- 지급 건이 참조할 키: `fallEventKey()` = `date|venue|raceNo|backNo|racerId` — **형식 고정**
-- API 응답 각 행의 `key` 필드가 그 값이다
-- 화면 `지급` 열이 비어 있다(`—`). 여기에 지급 상태를 넣는다
-- `race_results` 에 컬럼 추가 금지 (수집 upsert 가 덮어쓴다) → 별도 테이블
+- 정렬 없는 페이지네이션 → 모든 fetchAllRows 에 고유키 `.order()` (races.id / union_affiliation.racer_id).
+- `is_absent` 누락 → 결장 선수까지 세면 7명이 넘는 경주가 생김. 화면에 "7명·6명 외 인원" 경주가 있으면 따로 표시해 드러나게 함.
+- `race_type like '우수%'` → 결승 48·준결 15 가 섞여 1,050 이 됨. `eq('우수')` 만.
+- 미상 선수를 1진영으로 → 별도 카운트, 구성 키도 분리.
+- 실명 하드코딩 → 화면 데이터는 전부 API 응답. 예시·주석에도 실명 금지.
+- `camp` 가 text('1'/'2') 임 → 숫자 1 과 비교하지 않음.
+- 임베드 필터는 `!inner` 가 없으면 venue/year 필터가 부모 행을 거르지 않음(전 경주가 pages=null 로 섞여 나옴) → `!inner` 필수, 그리고 결과 경주 수가 SQL 987 과 같은지 확인.
+- 등급 소계 순서 표기는 지시서 순서(특선→우수→선발) 그대로 따름 — 프로젝트 기본 원칙(낮→높)과 다르므로 지시서를 우선함. 다른 순서를 원하시면 말씀 주세요.
