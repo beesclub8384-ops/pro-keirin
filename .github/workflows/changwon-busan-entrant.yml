@@ -24,7 +24,7 @@ on:
 
 jobs:
   fetch-and-seed:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Windows]
     timeout-minutes: 15
 
     steps:
