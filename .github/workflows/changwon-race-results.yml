@@ -24,13 +24,15 @@ defaults:
 jobs:
   fetch-and-seed:
     runs-on: [self-hosted, Windows]
-    timeout-minutes: 15
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           lfs: false
+          # node_modules를 실행 사이에 남겨 둔다 (매번 재설치하면 15분 초과)
+          clean: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -39,7 +41,8 @@ jobs:
           cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci
+        # package-lock.json이 지난 설치 때와 같으면 건너뛰고, 바뀌었을 때만 npm ci
+        run: fc /b package-lock.json node_modules\.ci-lock >nul 2>&1 || (npm ci && copy /y package-lock.json node_modules\.ci-lock)
 
       - name: Fetch Changwon race results and seed to Supabase
         env:
