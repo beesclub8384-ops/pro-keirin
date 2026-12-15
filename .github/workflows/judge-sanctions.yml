@@ -10,6 +10,11 @@ on:
     - cron: '0 0 * * 1'
   workflow_dispatch:
 
+# self-hosted Windows 러너: PowerShell 스크립트 실행 정책 차단 회피 → cmd로 실행
+defaults:
+  run:
+    shell: cmd
+
 jobs:
   fetch-and-seed:
     runs-on: [self-hosted, Windows]
