@@ -47,6 +47,9 @@ jobs:
           cache: 'npm'
 
       - name: Install dependencies
+        env:
+          # puppeteer 설치 시 크롬(수백 MB) 다운로드 생략 — 이 수집 스크립트들은 puppeteer 미사용
+          PUPPETEER_SKIP_DOWNLOAD: "true"
         # package-lock.json이 지난 설치 때와 같으면 건너뛰고, 바뀌었을 때만 npm ci
         run: fc /b package-lock.json node_modules\.ci-lock >nul 2>&1 || (npm ci && copy /y package-lock.json node_modules\.ci-lock)
 
