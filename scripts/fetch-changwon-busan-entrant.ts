@@ -130,7 +130,7 @@ interface RaceCard {
 
 interface PageCard {
   year: number;
-  round: number;
+  round: string; // 회차 이름 그대로 (예 "41A") — DB decision_card_pages.round 는 text
   day: number;
   date: string; // YYYY-MM-DD
   races: RaceCard[];
@@ -263,9 +263,10 @@ function parseRaceBlock(block: string): Entry[] {
 // 페이지 전체에서 venue별 경주 모두 파싱
 function parsePage(html: string, entry: RcDateEntry): PageCard | null {
   const year = parseInt(entry.rcyear, 10);
-  const round = parseInt(entry.rctimes, 10);
+  // 회차는 이름 — parseInt 하면 "41A" 가 41 이 되어 정규 41회 출주표를 덮어쓴다
+  const round = String(entry.rctimes ?? "").trim();
   const day = parseInt(entry.rcdays, 10);
-  if (isNaN(year) || isNaN(round) || isNaN(day)) {
+  if (isNaN(year) || !/^\d+[A-Za-z]*$/.test(round) || isNaN(day)) {
     console.warn(`  ⚠️ rcdate 파싱 실패: ${entry.rcdate}`);
     return null;
   }
@@ -273,7 +274,7 @@ function parsePage(html: string, entry: RcDateEntry): PageCard | null {
 
   // h2 검증: 페이지의 "2026년 19회 1일차 (2026년 05월 15일)" 와 rcdate 일치 여부
   const h2 = html.match(
-    /<h2>\s*(\d{4})년\s*(\d+)회\s*(\d+)일차\s*<span>\(\s*(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일\s*\)<\/span><\/h2>/
+    /<h2>\s*(\d{4})년\s*(\d+[A-Za-z]*)회\s*(\d+)일차\s*<span>\(\s*(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일\s*\)<\/span><\/h2>/
   );
   if (h2) {
     const pageYmd = `${h2[4]}${h2[5].padStart(2, "0")}${h2[6].padStart(2, "0")}`;
@@ -452,12 +453,7 @@ async function collectOne(entry: RcDateEntry): Promise<number> {
     console.log(`  ${entry.rcdate}: canceled → 스킵`);
     return 0;
   }
-  // 부산 A회차(예: "39A")는 decision_card_pages.round(smallint) 에 넣으면 39 로 바뀌어
-  // 같은 회차 정규 출주표를 덮어쓴다. 스키마 변경 전까지 저장하지 않는다.
-  if (!/^\d+$/.test(String(entry.rctimes).trim())) {
-    console.warn(`  ⚠️ ${entry.rcdate}: 숫자가 아닌 회차(${entry.rctimes}) → 저장 안 함 (A회차 스키마 미지원)`);
-    return 0;
-  }
+  // A회차(예: "41A")도 저장한다 — decision_card_pages.round 가 text 로 바뀌어 회차 이름 그대로 들어간다
   const html = await fetchEntrantPage(entry.rcdate);
   const page = parsePage(html, entry);
   if (!page || page.races.length === 0) {

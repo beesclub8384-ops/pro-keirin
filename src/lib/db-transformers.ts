@@ -9,6 +9,7 @@ import type {
   RacerProfile,
   RankingEntry,
 } from "./data-loader";
+import { toRoundLabel } from "./round";
 
 // ---- Generic helpers ----
 
@@ -151,7 +152,8 @@ export function transformRaceWithResults(
 interface DCPageRow {
   id: number;
   year: number;
-  round: number;
+  // 회차는 이름(text, 예 "41A"). DB 이전 전 숫자로 올 수도 있어 둘 다 받는다 (src/lib/round.ts)
+  round: string | number;
   day: number;
   date: string;
 }
@@ -266,7 +268,7 @@ export function assembleDCPages(
 
   return pageRows.map((p) => ({
     year: p.year,
-    round: p.round,
+    round: toRoundLabel(p.round),
     day: p.day,
     date: p.date,
     races: (racesByPage.get(p.id) || []).map(({ id: _id, ...rest }) => rest),

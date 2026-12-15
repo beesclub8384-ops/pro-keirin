@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabase, fetchAllRows } from "@/lib/supabase";
 import { assembleDCPages } from "@/lib/db-transformers";
+import { compareRound, toRoundLabel } from "@/lib/round";
 
 // 동적 라우트(searchParams 의존)라 revalidate 무효 → 응답 Cache-Control 헤더로 캐싱
 const CACHE = "public, s-maxage=300, stale-while-revalidate=3600";
@@ -45,14 +46,16 @@ export async function GET(request: NextRequest) {
 
       const totalPages = pages.length;
 
-      const roundDayMap = new Map<number, Set<number>>();
+      // 회차는 이름(text) — "41A" 같은 회차가 있으므로 문자열 키 + 회차 정렬 (src/lib/round.ts)
+      const roundDayMap = new Map<string, Set<number>>();
       for (const p of pages) {
-        if (!roundDayMap.has(p.round)) roundDayMap.set(p.round, new Set());
-        roundDayMap.get(p.round)!.add(p.day);
+        const r = toRoundLabel(p.round);
+        if (!roundDayMap.has(r)) roundDayMap.set(r, new Set());
+        roundDayMap.get(r)!.add(p.day);
       }
 
       const rounds = Array.from(roundDayMap.entries())
-        .sort(([a], [b]) => a - b)
+        .sort(([a], [b]) => compareRound(a, b))
         .map(([r, days]) => ({
           round: r,
           days: Array.from(days).sort((a, b) => a - b),
@@ -64,7 +67,8 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const roundNum = parseInt(round, 10);
+    // parseInt 금지: "41A" → 41 로 바뀌어 다른 회차(41회)를 가져온다
+    const roundLabel = toRoundLabel(round);
     const dayNum = day ? parseInt(day, 10) : null;
 
     // Fetch pages
@@ -72,7 +76,7 @@ export async function GET(request: NextRequest) {
       .from("decision_card_pages")
       .select("id, year, round, day, date")
       .eq("year", yearNum)
-      .eq("round", roundNum)
+      .eq("round", roundLabel)
       .eq("venue", venue);
 
     if (dayNum) {
@@ -207,7 +211,7 @@ export async function GET(request: NextRequest) {
     }));
 
     const pages = assembleDCPages(
-      pageRows as Array<{ id: number; year: number; round: number; day: number; date: string }>,
+      pageRows as Array<{ id: number; year: number; round: string | number; day: number; date: string }>,
       raceRows as Array<{ id: number; page_id: number; race_no: number; start_time: string | null; laps: string | null; race_type: string | null }>,
       enrichedEntries as Array<{
         dc_race_id: number;
@@ -247,7 +251,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(
       {
         year: yearNum,
-        round: roundNum,
+        round: roundLabel,
         day: dayNum,
         pages,
       },

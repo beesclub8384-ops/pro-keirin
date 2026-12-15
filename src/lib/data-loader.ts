@@ -116,7 +116,8 @@ export interface DecisionCardRace {
 
 export interface DecisionCardPage {
   year: number;
-  round: number;
+  /** 회차 이름 (예 "41", "41A") — src/lib/round.ts */
+  round: string;
   day: number;
   date: string;
   races: DecisionCardRace[];

@@ -62,14 +62,14 @@ interface DecisionRace {
 
 interface DecisionPage {
   year: number;
-  round: number;
+  round: string; // 회차 이름 (예 "41A") — src/lib/round.ts
   day: number;
   date: string;
   races: DecisionRace[];
 }
 
 interface RoundMeta {
-  round: number;
+  round: string; // 회차 이름 (예 "41A") — API가 회차 순서로 정렬해서 준다
   days: number[];
 }
 
@@ -164,7 +164,8 @@ function DecisionCardContent() {
       setSelectedDay("");
       setPages([]);
     }
-    const found = rounds.find((r) => r.round === parseInt(selectedRound, 10));
+    // parseInt 금지: "41A" → 41 로 바뀌어 다른 회차와 섞인다. 문자열 그대로 비교
+    const found = rounds.find((r) => String(r.round) === selectedRound);
     if (found) {
       setDays(found.days);
       if (!initializedRef.current && paramDay) {
