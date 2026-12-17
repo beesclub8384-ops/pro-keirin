@@ -52,7 +52,13 @@ async function seedRaceOdds() {
   for (const year of years) {
     try {
       const races = await fetchAllRows<{ id: number; date: string; race_no: number }>(
-        supabase.from("races").select("id, date, race_no").eq("year", year)
+        // 배당은 광명만 → 같은 날짜·경주번호의 창원/부산 경주와 섞이지 않도록 광명으로 한정
+        supabase
+          .from("races")
+          .select("id, date, race_no")
+          .eq("year", year)
+          .eq("venue", "광명")
+          .order("id", { ascending: true })
       );
       for (const r of races) {
         raceIdMap.set(`${r.date}|${r.race_no}`, r.id);

@@ -34,11 +34,8 @@ jobs:
       - name: Fetch race data (current year)
         run: npx tsx scripts/fetch-race-data.ts --year $(date -u +%Y)
 
-      - name: Enrich race results
-        run: npx tsx scripts/enrich-race-results.ts
-
-      - name: Seed races + results
-        run: npx tsx scripts/seed/seed-races.ts
+      # (삭제) Enrich race results: gitignore 된 race-detail-data.json 이 없어 9월부터 매주 실패
+      # (삭제) Seed races + results: seed-races 는 --year 필수이고, 경주결과는 이미 다른 워크플로가 DB에 직접 저장
 
       - name: Seed race odds
         run: npx tsx scripts/seed/seed-race-odds.ts

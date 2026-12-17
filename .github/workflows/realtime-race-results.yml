@@ -41,4 +41,7 @@ jobs:
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: npx tsx scripts/fetch-race-detail.ts --date today
+        # 예약 실행이 자정을 넘겨 밀려도 전날 경주가 빠지지 않도록 전날 → 오늘 순서로 수집 (upsert 라 중복 없음)
+        run: |
+          npx tsx scripts/fetch-race-detail.ts --date yesterday
+          npx tsx scripts/fetch-race-detail.ts --date today

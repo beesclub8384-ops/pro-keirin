@@ -86,6 +86,11 @@ function todayKstYmd(): string {
   return kst.toISOString().slice(0, 10).replace(/-/g, "");
 }
 
+function yesterdayKstYmd(): string {
+  const kst = new Date(Date.now() + 9 * 3600 * 1000 - 24 * 3600 * 1000);
+  return kst.toISOString().slice(0, 10).replace(/-/g, "");
+}
+
 // ---------- 타입 ----------
 interface RacerResult {
   backNo: number;
@@ -689,7 +694,8 @@ function parseArg(name: string): string | undefined {
 
 async function main() {
   const yearArg = parseArg("--year");
-  const dateArg = parseArg("--date");
+  const rawDateArg = parseArg("--date");
+  const dateArg = rawDateArg === "yesterday" ? yesterdayKstYmd() : rawDateArg === "today" ? todayKstYmd() : rawDateArg;
 
   // === --year: 해당 연도 전체 (DB에 이미 있는 날짜 스킵) ===
   if (yearArg) {

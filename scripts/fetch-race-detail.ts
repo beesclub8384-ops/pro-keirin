@@ -19,9 +19,10 @@ function parseDateArg(): string | null {
   const idx = process.argv.indexOf("--date");
   if (idx === -1) return null;
   const val = process.argv[idx + 1];
-  if (!val) { console.error("ERROR: --date 값이 필요합니다 (YYYY-MM-DD 또는 today)"); process.exit(1); }
-  if (val === "today") {
-    const kst = new Date(Date.now() + 9 * 3600 * 1000);
+  if (!val) { console.error("ERROR: --date 값이 필요합니다 (YYYY-MM-DD, today 또는 yesterday)"); process.exit(1); }
+  if (val === "today" || val === "yesterday") {
+    const offsetDays = val === "yesterday" ? 1 : 0;
+    const kst = new Date(Date.now() + 9 * 3600 * 1000 - offsetDays * 24 * 3600 * 1000);
     return kst.toISOString().slice(0, 10);
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(val)) { console.error("ERROR: 날짜 형식이 잘못됨:", val); process.exit(1); }
