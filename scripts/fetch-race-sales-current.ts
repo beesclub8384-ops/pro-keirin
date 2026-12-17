@@ -75,7 +75,20 @@ function parseHeader(html: string): { grade: string | null; raceNo: number | nul
   for (const g of GRADE_KEYWORDS) {
     if (m[2].includes(g)) { grade = g; break; }
   }
+  if (!grade) grade = gradeFromSpecialLabel(m[2]);
   return { grade, raceNo: isNaN(raceNo) ? null : raceNo };
+}
+
+// 머리말에 선발/우수/특선 글자가 없는 큰 경주(그랑프리 주말 등) → 특선.
+// 2026-12-17 확인: "그랑프리결승", "준결", "특우", "B Final" 경주는 출전 선수가 (거의) 전원 특선급이었다
+// (2003~2025 광명 513경주, 출주표 선수 등급 / 같은 주 출전구분으로 확인). 이 라벨이 빈칸으로 저장되면
+// 매출통계 페이지의 급별 차트에서 빠지므로 특선으로 넣는다.
+// "특별"(한일전 등)은 선발·우수·특선이 섞인 경주가 있어 정하지 않고 비워 둔다(로그로 알림).
+function gradeFromSpecialLabel(label: string): string | null {
+  const t = label.replace(/\d+\s*:\s*\d+/, "").trim();
+  if (/그랑프리|B\s*Final|특우/i.test(t) || /^(준결|결승)$/.test(t)) return "특선";
+  console.warn(`  ⚠ 급을 알 수 없는 경주 머리말: "${t}" → grade 비워 둠`);
+  return null;
 }
 
 interface Sales {
