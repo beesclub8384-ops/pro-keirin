@@ -47,9 +47,17 @@ jobs:
         # package-lock.json이 지난 설치 때와 같으면 건너뛰고, 바뀌었을 때만 npm ci
         run: fc /b package-lock.json node_modules\.ci-lock >nul 2>&1 || (npm ci && copy /y package-lock.json node_modules\.ci-lock)
 
-      - name: Fetch Changwon race results and seed to Supabase
+      # 예약 실행이 자정을 넘겨 밀려도 전날 경주가 빠지지 않도록 전날 → 오늘 순서로 수집 (upsert 라 중복 없음).
+      # 전날 단계는 결과가 덜 들어오면 실패 → GitHub 실패 알림. 그래도 오늘 단계는 계속 실행.
+      - name: Fetch Changwon race results (yesterday) and seed to Supabase
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        # 예약 실행이 자정을 넘겨 밀려도 전날 경주가 빠지지 않도록 전날 → 오늘 순서로 수집 (upsert 라 중복 없음)
-        run: npx tsx scripts/fetch-changwon-results.ts --date yesterday && npx tsx scripts/fetch-changwon-results.ts --date today
+        run: npx tsx scripts/fetch-changwon-results.ts --date yesterday
+
+      - name: Fetch Changwon race results (today) and seed to Supabase
+        if: ${{ !cancelled() }}
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: npx tsx scripts/fetch-changwon-results.ts --date today

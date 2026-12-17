@@ -767,6 +767,11 @@ async function main() {
   try {
     const n = await collectOne(targetYmd);
     console.log(`\n=== 완료: ${targetYmd} 부산 ${n}경주 적재 ===`);
+    // --date yesterday: 전날은 경주일(위에서 확인)이고 경주가 다 끝났으므로 0경주면 누락. 실패로 끝내 알림이 오게 한다.
+    if (rawDateArg === "yesterday" && n === 0) {
+      console.error(`❌ 전날(${targetYmd}) 부산 경주결과 누락: 경주일인데 0경주 적재`);
+      process.exit(1);
+    }
   } catch (err) {
     console.error("치명적 에러:", err instanceof Error ? err.message : String(err));
     process.exit(1);

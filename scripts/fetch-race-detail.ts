@@ -368,6 +368,9 @@ function clearProgress(year: number): void {
   if (fs.existsSync(p)) fs.unlinkSync(p);
 }
 
+// 재시도까지 모두 실패한 경주 수 (접속 오류 등). --date 모드에서 0보다 크면 실패(exit 1)로 끝낸다.
+let fetchErrorCount = 0;
+
 // --- 단일 연도 수집 ---
 async function fetchYear(year: number, filterDate?: string | null, preloadedTargets?: RaceTarget[]): Promise<YearRaceDetail> {
   const targets = preloadedTargets || loadRaceTargets(year, filterDate);
@@ -435,6 +438,7 @@ async function fetchYear(year: number, filterDate?: string | null, preloadedTarg
         } else {
           console.error(`  ERROR ${target.round}회${target.day}일 ${target.raceNo}R: ${msg}`);
           failCount++;
+          fetchErrorCount++;
           // 연속 10회 실패 시 중단
           if (failCount >= 10) {
             console.error(`  연속 ${failCount}회 실패, ${year}년 중단`);
@@ -716,6 +720,17 @@ async function main() {
 
     // --date 모드에서도 progress 파일 정리 (다음 실행 시 잘못된 resume 방지)
     clearProgress(year);
+
+    // 조용한 누락 방지: 지난 날짜(전날 재수집 포함)는 경주가 다 끝났으므로 결과가 전부 있어야 정상.
+    // 덜 들어오면 실패(exit 1)로 끝내 GitHub 실패 알림이 오게 한다.
+    // (오늘 날짜는 경주 진행 중이라 덜 들어오는 게 정상이므로 제외)
+    const todayKst = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+    if (TARGET_DATE < todayKst && newData.totalRaces < targets.length) {
+      const errNote = fetchErrorCount > 0 ? ` (접속 오류 ${fetchErrorCount}건)` : "";
+      console.error(`\n❌ ${TARGET_DATE} 광명 경주결과 누락: ${targets.length}경주 중 ${newData.totalRaces}경주만 수집됨${errNote}`);
+      process.exitCode = 1;
+      return;
+    }
 
     console.log("\n=== 단일 날짜 수집 완료 ===");
     return;
