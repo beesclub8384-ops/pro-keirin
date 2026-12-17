@@ -28,6 +28,17 @@ interface YearlySales {
   특선평균: number;
 }
 
+interface InProgress {
+  year: number;
+  lastDate: string | null; // YYYY-MM-DD
+}
+
+// "2026-12-13" → "12/13"
+function 월일(date: string): string {
+  const [, m, d] = date.split("-");
+  return `${Number(m)}/${Number(d)}`;
+}
+
 function 억(val: number): string {
   return (val / 1_0000_0000).toFixed(0);
 }
@@ -38,6 +49,7 @@ function 억소수(val: number): string {
 
 export default function SalesStatisticsPage() {
   const [data, setData] = useState<YearlySales[]>([]);
+  const [inProgress, setInProgress] = useState<InProgress | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -48,6 +60,7 @@ export default function SalesStatisticsPage() {
         if (!res.ok) throw new Error("데이터를 불러올 수 없습니다.");
         const json = await res.json();
         setData(json.data || []);
+        setInProgress(json.inProgress ?? null);
       } catch (e) {
         setError(e instanceof Error ? e.message : "알 수 없는 오류");
       } finally {
@@ -73,6 +86,23 @@ export default function SalesStatisticsPage() {
     );
   }
 
+  // 진행 중인 해 표시 문구. 예: "2026년은 12/13 경주까지 합계 (연도 진행 중)"
+  const 진행중문구 = inProgress
+    ? `${inProgress.year}년은 ${inProgress.lastDate ? `${월일(inProgress.lastDate)} 경주까지` : "지금까지 열린 경주만"} 합계 (연도 진행 중)`
+    : null;
+  // 진행 중인 해의 짧은 꼬리표. 예: "12/13까지, 진행 중"
+  const 진행중꼬리표 = inProgress
+    ? `${inProgress.lastDate ? `${월일(inProgress.lastDate)}까지, ` : ""}진행 중`
+    : "";
+  // 툴팁 제목. 예: "2026년 (12/13까지, 진행 중)"
+  const 연도툴팁 = (label: unknown) =>
+    inProgress && Number(label) === inProgress.year
+      ? `${label}년 (${진행중꼬리표})`
+      : `${label}년`;
+  // 차트 x축: 진행 중인 해는 '26* 처럼 * 표시
+  const 연도축 = (v: number) =>
+    `'${String(v).slice(2)}${inProgress && v === inProgress.year ? "*" : ""}`;
+
   // 차트용 데이터 (억원 변환)
   const chartData = data.map((d) => ({
     year: d.year,
@@ -89,6 +119,9 @@ export default function SalesStatisticsPage() {
         <p className="text-sm text-muted-foreground mt-1">
           광명 경륜 연도별 급별 매출 분석 (2003~)
         </p>
+        {진행중문구 && (
+          <p className="text-sm text-amber-700 mt-1">* {진행중문구}</p>
+        )}
       </div>
 
       {/* 섹션1: 연간 총매출 추이 */}
@@ -110,7 +143,7 @@ export default function SalesStatisticsPage() {
                 <XAxis
                   dataKey="year"
                   tick={{ fontSize: 11, fill: "#6B7280" }}
-                  tickFormatter={(v) => `'${String(v).slice(2)}`}
+                  tickFormatter={연도축}
                 />
                 <YAxis
                   tick={{ fontSize: 12, fill: "#6B7280" }}
@@ -129,7 +162,7 @@ export default function SalesStatisticsPage() {
                     fontSize: "13px",
                   }}
                   formatter={(value) => [`${(value ?? 0).toLocaleString()}억`, "총매출"]}
-                  labelFormatter={(label) => `${label}년`}
+                  labelFormatter={연도툴팁}
                 />
                 <ReferenceArea
                   x1={2020}
@@ -169,7 +202,7 @@ export default function SalesStatisticsPage() {
                 <XAxis
                   dataKey="year"
                   tick={{ fontSize: 11, fill: "#6B7280" }}
-                  tickFormatter={(v) => `'${String(v).slice(2)}`}
+                  tickFormatter={연도축}
                 />
                 <YAxis
                   tick={{ fontSize: 12, fill: "#6B7280" }}
@@ -191,7 +224,7 @@ export default function SalesStatisticsPage() {
                     `${(value ?? 0).toLocaleString()}억`,
                     name,
                   ]}
-                  labelFormatter={(label) => `${label}년`}
+                  labelFormatter={연도툴팁}
                 />
                 <Legend wrapperStyle={{ fontSize: "13px" }} />
                 <Bar
@@ -244,7 +277,14 @@ export default function SalesStatisticsPage() {
                     key={row.year}
                     className="border-b last:border-0 hover:bg-muted/50"
                   >
-                    <td className="py-2 px-3">{row.year}</td>
+                    <td className="py-2 px-3">
+                      {row.year}
+                      {inProgress && row.year === inProgress.year && (
+                        <span className="ml-1 text-xs text-amber-700">
+                          ({진행중꼬리표})
+                        </span>
+                      )}
+                    </td>
                     <td className="py-2 px-3 text-right font-semibold">
                       {억(row.총매출)}억
                     </td>

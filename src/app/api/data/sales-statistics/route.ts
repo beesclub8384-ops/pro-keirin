@@ -33,6 +33,32 @@ async function fetchAllSalesRows(): Promise<any[]> {
   return all;
 }
 
+// 가장 최근 연도의 마지막 수집 경주 날짜 (YYYY-MM-DD).
+// race_sales 에는 날짜가 없어서, 마지막 (round, day) 를 찾은 뒤 races(광명) 에서 날짜를 가져온다.
+// 실패해도 페이지는 그대로 보여야 하므로 null 을 돌려준다.
+async function fetchLatestDate(year: number): Promise<string | null> {
+  const headers = { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` };
+  try {
+    const sRes = await fetch(
+      `${SUPABASE_URL}/rest/v1/race_sales?select=round,day&year=eq.${year}&order=round.desc,day.desc&limit=1`,
+      { headers }
+    );
+    if (!sRes.ok) return null;
+    const [last] = await sRes.json();
+    if (!last) return null;
+    // races.round 는 문자열 컬럼 → 숫자 그대로 비교 (앞에 0 이 붙은 값도 대비)
+    const rRes = await fetch(
+      `${SUPABASE_URL}/rest/v1/races?select=date&venue=eq.${encodeURIComponent("광명")}&year=eq.${year}&round=in.(${last.round},${String(last.round).padStart(2, "0")})&day=eq.${last.day}&limit=1`,
+      { headers }
+    );
+    if (!rRes.ok) return null;
+    const [race] = await rRes.json();
+    return race?.date ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function GET() {
   try {
     const rows = await fetchAllSalesRows();
@@ -95,7 +121,15 @@ export async function GET() {
       }))
       .sort((a, b) => a.year - b.year);
 
-    return NextResponse.json({ data });
+    // 진행 중인 해: KST 기준 올해와 같은 연도. 그 해는 마지막 경주 날짜까지만 합계에 들어 있다.
+    const kstYear = new Date(Date.now() + 9 * 3600 * 1000).getUTCFullYear();
+    const lastYear = data.length > 0 ? data[data.length - 1].year : null;
+    const inProgress =
+      lastYear === kstYear
+        ? { year: lastYear, lastDate: await fetchLatestDate(lastYear) }
+        : null;
+
+    return NextResponse.json({ data, inProgress });
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Unknown error";
     return NextResponse.json({ error: msg }, { status: 500 });
