@@ -205,14 +205,15 @@ async function upsertRows(rows: Array<Record<string, unknown>>): Promise<void> {
   }
 }
 
-async function main() {
+async function collectSales() {
   console.log(`=== race_sales 자동 수집 (${YEAR}년, 광명) ===`);
 
   // 1) races(현재 연도, 광명) 경주 목록
   const races = await fetchAllRows<{ round: string; day: number; race_no: number }>(
     "races",
     "round, day, race_no",
-    (q) => q.eq("year", YEAR).eq("venue", MEET_NAME)
+    // fetchAllRows 페이지 나눔이 섞이지 않도록 고유키(id) 정렬 필수
+    (q) => q.eq("year", YEAR).eq("venue", MEET_NAME).order("id", { ascending: true })
   );
   console.log(`  races(${YEAR}, 광명): ${races.length}건`);
   if (races.length === 0) {
@@ -224,7 +225,7 @@ async function main() {
   const existing = await fetchAllRows<{ round: number; day: number; race_no: number }>(
     "race_sales",
     "round, day, race_no",
-    (q) => q.eq("year", YEAR)
+    (q) => q.eq("year", YEAR).order("id", { ascending: true })
   );
   const seen = new Set(existing.map((e) => `${e.round}|${e.day}|${e.race_no}`));
   console.log(`  기수집 race_sales: ${existing.length}건`);
@@ -272,6 +273,51 @@ async function main() {
   if (buffer.length > 0) await upsertRows(buffer);
 
   console.log(`\n=== 완료: 신규 ${collected}건 upsert / 미게시·스킵 ${noDividend}건 ===`);
+}
+
+// --- races.grade 채우기 ---
+// 광명 실시간 경주결과 수집(race-results-latest)은 races.grade 를 넣지 않는다 → 2026년 광명 races.grade 가 전부 비어 있었음.
+// race_sales.grade(최종배당률 머리말의 선발/우수/특선)는 2022~2025년 races.grade 와 100% 일치(2026-12-17 확인)하므로
+// races.grade 가 비어 있는 경주만 race_sales.grade 로 채운다. 이미 값이 있는 경주는 건드리지 않는다.
+async function syncRaceGrades() {
+  const races = await fetchAllRows<{ id: number; round: string; day: number; race_no: number; grade: string | null }>(
+    "races",
+    "id, round, day, race_no, grade",
+    (q) => q.eq("year", YEAR).eq("venue", MEET_NAME).order("id", { ascending: true })
+  );
+  const sales = await fetchAllRows<{ round: number; day: number; race_no: number; grade: string | null }>(
+    "race_sales",
+    "round, day, race_no, grade",
+    (q) => q.eq("year", YEAR).order("id", { ascending: true })
+  );
+  const gradeByKey = new Map<string, string>();
+  for (const s of sales) if (s.grade) gradeByKey.set(`${s.round}|${s.day}|${s.race_no}`, s.grade);
+
+  const idsByGrade = new Map<string, number[]>();
+  let noGrade = 0;
+  for (const r of races) {
+    if (r.grade) continue;
+    const g = gradeByKey.get(`${Number(r.round)}|${r.day}|${r.race_no}`);
+    if (!g) { noGrade++; continue; }
+    if (!idsByGrade.has(g)) idsByGrade.set(g, []);
+    idsByGrade.get(g)!.push(r.id);
+  }
+
+  let updated = 0;
+  for (const [grade, ids] of idsByGrade) {
+    for (let i = 0; i < ids.length; i += 200) {
+      const chunk = ids.slice(i, i + 200);
+      const { error } = await supabase.from("races").update({ grade }).in("id", chunk).is("grade", null);
+      if (error) throw new Error(`races.grade 업데이트 실패: ${error.message}`);
+      updated += chunk.length;
+    }
+  }
+  console.log(`  races.grade 채움: ${updated}건 (등급 정보 없어 남은 경주 ${noGrade}건)`);
+}
+
+async function main() {
+  await collectSales();
+  await syncRaceGrades();
 }
 
 main().catch((err) => {
