@@ -40,6 +40,7 @@ export interface HqEvent {
   source_text: string | null;
   source_url: string | null;
   record_id: number | null;
+  file_id: number | null;
   outcome: string | null;
   outcome_note: string | null;
   voided_at: string | null;
@@ -154,4 +155,77 @@ export function todayKst(now: Date = new Date()): string {
 /** a 에서 b 까지 며칠 남았나 (음수면 지남) */
 export function daysBetween(a: string, b: string): number {
   return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
+}
+
+// ------------------------------------------------------------------ 자료함
+
+/** 자료함에 올릴 수 있는 확장자 */
+export const FILE_EXT = ["pdf", "jpg", "jpeg", "png", "gif", "webp", "hwp", "hwpx", "docx", "xlsx", "txt", "csv"] as const;
+export const FILE_BUCKET = "hq-files";
+/** 자료 1건(여러 장을 묶으면 합계)의 상한. AI 에 한 번에 보내는 양이다 */
+export const FILE_MAX_BYTES = 30 * 1024 * 1024;
+export const FILE_MAX_COUNT = 20;
+/** 이보다 오래 '읽는 중'이면 서버가 멈춘 것으로 본다 */
+export const FILE_STUCK_MS = 6 * 60 * 1000;
+
+export interface DraftEvent {
+  org: string;
+  dept: string;
+  kind: string;
+  happened_on: string;
+  due_on: string;
+  label: string;
+  body: string;
+  /** 자료의 어디에서 봤나 */
+  where: string;
+}
+
+export interface DraftForecast {
+  statement: string;
+  level: string;
+  reason: string;
+  alternative: string;
+  wrong_if: string;
+  judge_on: string;
+}
+
+export interface DraftOption {
+  tier: string;
+  todo: string;
+  gain: string;
+  cost: string;
+  reaction: string;
+  stop_when: string;
+}
+
+/** AI 가 자료를 읽고 만든 초안. 빈 글자는 '없음'이다 */
+export interface HqDraft {
+  title: string;
+  doc_date: string;
+  from: string;
+  summary: string;
+  /** 맞는 사건 번호. 0 이면 없음 */
+  case_id: number;
+  case_reason: string;
+  new_case: { title: string; org: string; goal: string; summary: string } | null;
+  compare: string[];
+  events: DraftEvent[];
+  forecast: DraftForecast | null;
+  options: DraftOption[];
+  questions: string[];
+  unreadable: string;
+}
+
+export interface HqFile {
+  id: number;
+  created_at: string;
+  memo: string | null;
+  names: string[];
+  status: string;
+  error: string | null;
+  correction: string | null;
+  result: HqDraft | null;
+  started_at: string | null;
+  handled_at: string | null;
+  case_id: number | null;
 }

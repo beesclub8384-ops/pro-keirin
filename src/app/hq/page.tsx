@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { ExternalLink, LockKeyhole, Plus, RefreshCw } from "lucide-react";
+import { createContext, useContext, useState } from "react";
+import { ExternalLink, FileUp, LockKeyhole, Plus, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -11,12 +11,16 @@ import {
   daysBetween, todayKst,
   type HqData, type HqEvent, type HqForecast, type HqOption, type HqSignal, type HqSignalData, type HqWatch,
 } from "@/lib/hq";
+import { FileBox, OpenOriginal, useFiles } from "./file-box";
 
 /**
  * 상황실 화면 (/hq) — 확인 → 예측 → 대안 → 결정 → 채점.
  * 비밀번호는 React state 로만 들고 있다 (/records 와 같은 방식).
  * ⚠️ 저장소가 public 이다. 실제 사건 내용을 이 파일에 쓰지 말 것.
  */
+
+/** 기록의 원본(자료함)을 열 때 쓴다. 화면 상태로만 들고 있는 비밀번호다 */
+const Pw = createContext("");
 
 type Act = (action: string, data: Record<string, unknown>) => Promise<boolean>;
 
@@ -171,6 +175,7 @@ function EventItem({ e, data, today, act, showCase }: {
   const kase = data.cases.find((c) => c.id === e.case_id);
   const record = data.records.find((r) => r.id === e.record_id);
   const open = e.kind !== "행동" && !e.outcome && !e.voided_at;
+  const pw = useContext(Pw);
   return (
     <li className={`space-y-1 border-b py-3 last:border-b-0 ${e.voided_at ? "opacity-50" : ""}`}>
       <div className="flex flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
@@ -199,6 +204,7 @@ function EventItem({ e, data, today, act, showCase }: {
           )}
         </p>
       )}
+      {e.file_id && pw && <OpenOriginal id={e.file_id} password={pw} />}
       {e.outcome_note && <p className="text-sm">결과: {e.outcome_note}</p>}
       {showCase && kase && <p className="text-sm text-muted-foreground">사건: {kase.title}</p>}
       {!e.voided_at && (
@@ -480,6 +486,7 @@ export default function HqPage() {
   const [caseId, setCaseId] = useState<number | null>(null);
   const [sig, setSig] = useState<HqSignalData | null>(null);
   const [sigError, setSigError] = useState("");
+  const box = useFiles(password);
 
   /** 자동 점검은 몇 초 걸려서 화면을 막지 않고 따로 불러온다 */
   function loadSignals(pw: string) {
@@ -563,6 +570,7 @@ export default function HqPage() {
   const selected = data.cases.find((c) => c.id === caseId) ?? data.cases.find((c) => c.status === "진행") ?? data.cases[0];
   const caseOptions = data.cases.map((c) => ({ value: String(c.id), label: c.title }));
   const scored = data.forecasts.filter((f) => f.result === "맞음" || f.result === "틀림");
+  const drafts = box.files?.open.length ?? 0;
   const goCase = (id: number) => { setCaseId(id); setTab("case"); };
 
   const casePicker = (
@@ -575,10 +583,12 @@ export default function HqPage() {
   );
 
   return (
+    <Pw.Provider value={password}>
     <main className="mx-auto w-full max-w-5xl space-y-4 p-4 pb-16">
-      <div className="flex items-center justify-between gap-2">
-        <h1 className="text-xl font-bold">상황실</h1>
-        <Button variant="outline" size="sm" onClick={() => { void load(password); loadSignals(password); }} disabled={busy} aria-label="새로고침">
+      <div className="flex items-center gap-2">
+        <h1 className="flex-1 text-xl font-bold">상황실</h1>
+        <Button size="sm" onClick={() => setTab("files")}><FileUp className="size-4" /> 자료 넣기</Button>
+        <Button variant="outline" size="sm" onClick={() => { void load(password); loadSignals(password); void box.reload(); }} disabled={busy} aria-label="새로고침">
           <RefreshCw className={`size-4 ${busy ? "animate-spin" : ""}`} />
         </Button>
       </div>
@@ -590,6 +600,7 @@ export default function HqPage() {
         <div className="overflow-x-auto">
           <TabsList>
             <TabsTrigger value="today">상황판</TabsTrigger>
+            <TabsTrigger value="files">자료함{drafts > 0 && ` ${drafts}`}</TabsTrigger>
             <TabsTrigger value="case">사건철</TabsTrigger>
             <TabsTrigger value="org">기관</TabsTrigger>
             <TabsTrigger value="forecast">예측</TabsTrigger>
@@ -597,7 +608,17 @@ export default function HqPage() {
           </TabsList>
         </div>
 
+        <TabsContent value="files">
+          <FileBox files={box.files} error={box.error} cases={data.cases} password={password} reload={box.reload}
+            onAccepted={async (id) => { await load(password); goCase(id); window.scrollTo({ top: 0 }); }} />
+        </TabsContent>
+
         <TabsContent value="today" className="space-y-4">
+          {drafts > 0 && (
+            <button className="w-full rounded-md border border-primary p-3 text-left text-base font-medium" onClick={() => setTab("files")}>
+              자료함에 살펴볼 자료가 {drafts}건 있습니다
+            </button>
+          )}
           <Section title="다가오는 날짜">
             {openDues.length === 0 ? <Empty>남은 약속과 기한이 없습니다.</Empty> : (
               <ul>
@@ -733,5 +754,6 @@ export default function HqPage() {
         </TabsContent>
       </Tabs>
     </main>
+    </Pw.Provider>
   );
 }
