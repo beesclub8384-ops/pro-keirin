@@ -9,7 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   CASE_STATUS, KINDS, LABELS, LEVELS, ORGS, RESULTS, TARGET_ORGS, TIERS, VERIFIED, WATCH_RESULTS,
   daysBetween, todayKst,
-  type HqData, type HqEvent, type HqForecast, type HqOption, type HqWatch,
+  type HqData, type HqEvent, type HqForecast, type HqOption, type HqSignal, type HqSignalData, type HqWatch,
 } from "@/lib/hq";
 
 /**
@@ -347,6 +347,75 @@ function WatchItem({ w, today, act }: { w: HqWatch; today: string; act: Act }) {
   );
 }
 
+function SignalPanel({ sig, error, cases, act }: {
+  sig: HqSignalData | null; error: string; cases: { value: string; label: string }[]; act: Act;
+}) {
+  const [showAcked, setShowAcked] = useState(false);
+  if (error) return <Section title="자동으로 찾은 것"><p role="alert" className="text-sm text-destructive">자동 점검을 하지 못했습니다: {error}</p></Section>;
+  if (!sig) return <Section title="자동으로 찾은 것"><Empty>자료를 살펴보는 중...</Empty></Section>;
+  const acked = new Map(sig.acks.map((a) => [a.key, a]));
+  const fresh = sig.signals.filter((s) => !acked.has(s.key));
+  const seen = sig.signals.filter((s) => acked.has(s.key));
+  const item = (s: HqSignal) => {
+    const ack = acked.get(s.key);
+    return (
+      <li key={s.key} className={`space-y-1 border-b py-3 last:border-b-0 ${ack ? "opacity-60" : ""}`}>
+        <p className="text-base font-semibold break-keep">{s.title}</p>
+        <p className="text-sm break-keep">{s.body}</p>
+        <p className="text-sm text-muted-foreground">근거: {s.source}</p>
+        {ack?.note && <p className="text-sm">메모: {ack.note}</p>}
+        <div className="flex flex-wrap gap-1.5 pt-1">
+          {ack ? (
+            <Button size="sm" variant="ghost" onClick={() => act("signal-unack", { key: s.key })}>다시 띄우기</Button>
+          ) : (
+            <>
+              <AddForm button="봤음" fields={[{ key: "note", label: "메모(없어도 됩니다)" }]} onSubmit={(v) => act("signal-ack", { key: s.key, ...v })} />
+              <AddForm
+                button="사건에 넣기"
+                fields={[{ key: "case_id", label: "사건", type: "select", options: cases }]}
+                onSubmit={async (v) =>
+                  (await act("add-event", {
+                    ...v, org: s.org, kind: "행동", label: "추정", verified: "미확인", happened_on: s.date ?? "",
+                    body: `${s.title}. ${s.body}`, source_text: `우리 DB 자동 점검 (${s.source})`,
+                  })) && act("signal-ack", { key: s.key, note: "사건에 넣음" })}
+              />
+            </>
+          )}
+        </div>
+      </li>
+    );
+  };
+  return (
+    <>
+      <Section title={`자동으로 찾은 것 (${fresh.length}건)`}>
+        <p className="pb-1 text-sm text-muted-foreground break-keep">우리 DB 자료끼리 비교해 찾은 것입니다. 이상해 보인다는 뜻이고, 잘못이라는 뜻은 아닙니다.</p>
+        {fresh.length === 0 ? <Empty>새로 찾은 것이 없습니다.</Empty> : <ul>{fresh.map(item)}</ul>}
+        {seen.length > 0 && (
+          <Button size="sm" variant="ghost" onClick={() => setShowAcked(!showAcked)}>
+            {showAcked ? "본 것 접기" : `이미 본 것 ${seen.length}건`}
+          </Button>
+        )}
+        {showAcked && <ul>{seen.map(item)}</ul>}
+      </Section>
+      <Section title="흐름">
+        <dl className="divide-y">
+          {sig.metrics.map((m) => (
+            <div key={m.name} className="py-2.5">
+              <dt className="text-sm text-muted-foreground break-keep">{m.name}</dt>
+              <dd className="text-base font-semibold tabular-nums break-keep">{m.value}</dd>
+              <dd className="text-xs text-muted-foreground break-keep">{m.note}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="pt-3 text-sm font-medium">자료가 어디까지 들어왔나</p>
+        <ul className="pt-1 text-sm text-muted-foreground">
+          {sig.fresh.map((f) => <li key={f.name}>{f.name}: {f.date ? fmtDate(f.date) : "자료 없음"}</li>)}
+        </ul>
+      </Section>
+    </>
+  );
+}
+
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <Card>
@@ -369,6 +438,16 @@ export default function HqPage() {
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState("today");
   const [caseId, setCaseId] = useState<number | null>(null);
+  const [sig, setSig] = useState<HqSignalData | null>(null);
+  const [sigError, setSigError] = useState("");
+
+  /** 자동 점검은 몇 초 걸려서 화면을 막지 않고 따로 불러온다 */
+  function loadSignals(pw: string) {
+    setSigError("");
+    postApi<HqSignalData>({ action: "signals", password: pw })
+      .then(setSig)
+      .catch((e) => setSigError(e instanceof Error ? e.message : String(e)));
+  }
 
   async function load(pw: string) {
     setBusy(true);
@@ -396,6 +475,7 @@ export default function HqPage() {
       return false;
     }
     await load(password);
+    if (action.startsWith("signal")) loadSignals(password);
     return true;
   };
 
@@ -415,6 +495,7 @@ export default function HqPage() {
                 if (!passwordInput) return setError("비밀번호를 입력해주세요");
                 if (await load(passwordInput)) {
                   setPassword(passwordInput);
+                  loadSignals(passwordInput);
                   setPasswordInput("");
                 }
               }}
@@ -457,7 +538,7 @@ export default function HqPage() {
     <main className="mx-auto w-full max-w-5xl space-y-4 p-4 pb-16">
       <div className="flex items-center justify-between gap-2">
         <h1 className="text-xl font-bold">상황실</h1>
-        <Button variant="outline" size="sm" onClick={() => void load(password)} disabled={busy} aria-label="새로고침">
+        <Button variant="outline" size="sm" onClick={() => { void load(password); loadSignals(password); }} disabled={busy} aria-label="새로고침">
           <RefreshCw className={`size-4 ${busy ? "animate-spin" : ""}`} />
         </Button>
       </div>
@@ -496,6 +577,7 @@ export default function HqPage() {
               </ul>
             )}
           </Section>
+          <SignalPanel sig={sig} error={sigError} cases={caseOptions} act={act} />
           {toJudge.length > 0 && (
             <Section title="채점할 예측">
               <ul>{toJudge.map((f) => <ForecastItem key={f.id} f={f} data={data} today={today} act={act} />)}</ul>

@@ -10,7 +10,7 @@ import {
  * 상황실(/hq) API. /api/records 와 같은 방식이다.
  * - 모든 요청은 POST { action, password, ...data }. 비밀번호는 RECORDS_PASSWORD 를 같이 쓴다.
  * - hq_* 표는 RLS 정책이 0개라 이 라우트(service role)로만 읽고 쓴다.
- * - 지우는 action 은 없다. 잘못 적은 기록은 '취소' 표시로 남긴다 (DB 트리거도 삭제를 막는다).
+ * - 기록을 지우는 action 은 없다 (signal-unack 은 '봤음' 표시만 푼다). 잘못 적은 기록은 '취소' 표시로 남긴다 (DB 트리거도 삭제를 막는다).
  * - 외부로 보내는 기능은 없다. 결정은 사람이 하고 여기에는 기록만 한다.
  */
 export const dynamic = "force-dynamic";
@@ -94,8 +94,8 @@ async function run(b: Body): Promise<unknown> {
     if (!data?.length) throw new BadInput("해당 기록을 찾을 수 없습니다. 새로고침해주세요");
     return { ok: true };
   };
-  const all = <T,>(table: string, cols = "*") =>
-    fetchAllRows<T>(sb.from(table).select(cols).order("id") as never, { orderedBy: "id" });
+  const all = <T,>(table: string, cols = "*", key = "id") =>
+    fetchAllRows<T>(sb.from(table).select(cols).order(key) as never, { orderedBy: key });
 
   switch (b.action) {
     case "auth":
@@ -113,6 +113,30 @@ async function run(b: Body): Promise<unknown> {
       ]);
       if (audit.error) throw new Error(audit.error.message);
       return { cases, events, forecasts, options, watch, records, audit: audit.data as HqAudit[] };
+    }
+
+    // 계산이 몇 초 걸려 화면이 따로 부른다. 실패해도 나머지 화면은 그대로 보인다.
+    case "signals": {
+      const [sig, acks] = await Promise.all([
+        sb.rpc("hq_signals", { p_today: todayKst() }),
+        all<{ key: string; note: string | null; acked_at: string }>("hq_signal_acks", "*", "key"),
+      ]);
+      if (sig.error) throw new Error(sig.error.message);
+      if (!sig.data) throw new Error("자동 점검 결과가 비어 있습니다");
+      return { ...(sig.data as object), acks };
+    }
+
+    case "signal-ack": {
+      const key = text(b, "key", "항목", 200);
+      const { error } = await sb.from("hq_signal_acks").upsert({ key, note: optText(b, "note", 500), acked_at: new Date().toISOString() });
+      if (error) throw new Error(error.message);
+      return { ok: true };
+    }
+
+    case "signal-unack": {
+      const { error } = await sb.from("hq_signal_acks").delete().eq("key", text(b, "key", "항목", 200));
+      if (error) throw new Error(error.message);
+      return { ok: true };
     }
 
     case "add-case":

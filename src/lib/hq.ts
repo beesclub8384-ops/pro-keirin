@@ -106,6 +106,23 @@ export interface HqData {
   records: { id: number; title: string }[];
 }
 
+/** DB 자료에서 자동으로 찾은 것 (DB 함수 hq_signals 의 응답) */
+export interface HqSignal {
+  key: string;
+  org: string;
+  date: string | null;
+  title: string;
+  body: string;
+  source: string;
+}
+
+export interface HqSignalData {
+  signals: HqSignal[];
+  metrics: { name: string; value: string; note: string }[];
+  fresh: { name: string; date: string | null }[];
+  acks: { key: string; note: string | null; acked_at: string }[];
+}
+
 /** 한국 날짜 YYYY-MM-DD. 서버(UTC)와 브라우저에서 같은 날이 나온다 */
 export function todayKst(now: Date = new Date()): string {
   return now.toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" });

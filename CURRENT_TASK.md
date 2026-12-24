@@ -5,6 +5,7 @@
 - 목적: 기관의 행동·약속·기한을 출처와 함께 기록하고, 예측을 채점하고, 대응안을 비교한다.
 - 화면 `src/app/hq/page.tsx`, API `src/app/api/hq/route.ts`, 공용 값 `src/lib/hq.ts`
 - 표: hq_cases / hq_events / hq_forecasts / hq_options / hq_watch / hq_audit (RLS 켜짐, 정책 0개, anon 권한 회수)
+- 자동 점검은 DB 함수 `hq_signals(date)` 와 표 `hq_signal_acks`. 저장소가 public 이라 함수 본문은 여기 두지 않는다. DB 마이그레이션 기록(hq_signals, hq_signals_review_fixes, hq_signals_speed_newyear)에 있다.
 - 비밀번호는 RECORDS_PASSWORD 를 문서함과 같이 쓴다.
 
 ## 지킬 것
