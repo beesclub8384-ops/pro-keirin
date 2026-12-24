@@ -45,6 +45,10 @@ export interface HqEvent {
   outcome_note: string | null;
   voided_at: string | null;
   void_reason: string | null;
+  /** 날짜가 되면 물어볼 문장. 없으면 기본 문장 */
+  ask: string | null;
+  /** '아직 모름'을 누른 뒤 다시 물을 날 */
+  snooze_until: string | null;
   created_at: string;
 }
 
@@ -155,6 +159,30 @@ export function todayKst(now: Date = new Date()): string {
 /** a 에서 b 까지 며칠 남았나 (음수면 지남) */
 export function daysBetween(a: string, b: string): number {
   return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
+}
+
+/** 우리 기한은 지난 뒤에 물으면 늦으므로 이만큼 앞서 묻는다 */
+export const ASK_AHEAD_DAYS = 7;
+export const SNOOZE_DAYS = 3;
+
+export function addDays(day: string, n: number): string {
+  return new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+}
+
+/**
+ * 지금 사무국장에게 물어볼 기록인가. 약속은 그날부터, 우리 기한은 7일 전부터.
+ * ⚠️ 아침 확인(예약 작업)의 SQL 도 같은 조건이다. 바꾸면 함께 바꿀 것.
+ */
+export function needsAnswer(e: HqEvent, today: string): boolean {
+  if (e.kind === "행동" || !e.due_on || e.outcome || e.voided_at) return false;
+  if (e.snooze_until && e.snooze_until > today) return false;
+  return today >= (e.kind === "기한" ? addDays(e.due_on, -ASK_AHEAD_DAYS) : e.due_on);
+}
+
+/** 다시 물을 날. 아직 안 지난 날짜는 넘기지 않는다 (미루다 기한을 놓치지 않게) */
+export function snoozeDate(due: string, today: string): string {
+  const next = addDays(today, SNOOZE_DAYS);
+  return today < due && next > due ? due : next;
 }
 
 // ------------------------------------------------------------------ 자료함

@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   CASE_STATUS, KINDS, LABELS, LEVELS, ORGS, RESULTS, TARGET_ORGS, TIERS, VERIFIED, WATCH_RESULTS,
-  daysBetween, todayKst,
+  daysBetween, needsAnswer, todayKst,
   type HqData, type HqEvent, type HqForecast, type HqOption, type HqSignal, type HqSignalData, type HqWatch,
 } from "@/lib/hq";
 import { FileBox, OpenOriginal, useFiles } from "./file-box";
@@ -218,6 +218,9 @@ function EventItem({ e, data, today, act, showCase }: {
           {open && e.kind === "기한" && (
             <Button size="sm" variant="outline" onClick={() => act("event-outcome", { id: e.id, outcome: "끝남" })}>처리 끝</Button>
           )}
+          {e.outcome && (
+            <Button size="sm" variant="ghost" onClick={() => act("event-reopen", { id: e.id })}>답 다시 하기</Button>
+          )}
           {open && !e.due_confirmed && (
             <Button size="sm" variant="outline" onClick={() => act("event-confirm-due", { id: e.id })}>날짜 확정</Button>
           )}
@@ -229,6 +232,56 @@ function EventItem({ e, data, today, act, showCase }: {
         </div>
       )}
     </li>
+  );
+}
+
+/** 날짜가 된 약속과 다가온 우리 기한을 먼저 묻는 칸 */
+function AskPanel({ asks, today, act, goCase }: {
+  asks: HqEvent[]; today: string; act: Act; goCase: (id: number) => void;
+}) {
+  if (asks.length === 0) return null;
+  const how = { key: "note", label: "무엇을 보고 알았나", hint: "예: 선수 3명 입금 확인. 비워 둬도 됩니다" };
+  return (
+    <Card className="border-primary">
+      <CardHeader><CardTitle className="text-lg">답해 주세요 ({asks.length}건)</CardTitle></CardHeader>
+      <CardContent>
+        <ul>
+          {asks.map((e) => (
+            <li key={e.id} className="space-y-1.5 border-b py-3 first:pt-0 last:border-b-0">
+              <p className={`text-sm ${daysBetween(today, e.due_on!) <= 0 ? "font-semibold text-destructive" : "text-muted-foreground"}`}>
+                {e.org} {e.kind} {fmtDate(e.due_on)}, {dday(e.due_on!, today)}
+              </p>
+              <p className="text-lg font-semibold break-keep">{e.ask ?? (e.kind === "약속" ? "약속을 지켰습니까?" : "처리했습니까?")}</p>
+              <p className="text-sm text-muted-foreground break-keep">{e.body}</p>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {e.kind === "약속" ? (
+                  <>
+                    <AddForm button="지켰음" fields={[how]} onSubmit={(v) => act("event-outcome", { id: e.id, outcome: "지킴", ...v })} />
+                    <AddForm button="어겼음" fields={[how]} onSubmit={(v) => act("event-outcome", { id: e.id, outcome: "어김", ...v })} />
+                    <AddForm
+                      button="날짜가 미뤄졌음"
+                      fields={[
+                        { key: "due_on", label: "새 날짜", type: "date" },
+                        { key: "source_text", label: "어떻게 알았나", hint: "예: 1월 14일 전화, 공문 번호" },
+                      ]}
+                      onSubmit={(v) => act("event-postpone", { id: e.id, ...v })}
+                    />
+                  </>
+                ) : (
+                  <AddForm button="처리 끝" fields={[{ key: "note", label: "어떻게 끝냈나", hint: "비워 둬도 됩니다" }]}
+                    onSubmit={(v) => act("event-outcome", { id: e.id, outcome: "끝남", ...v })} />
+                )}
+                <Button size="sm" variant="ghost" onClick={() => act("event-snooze", { id: e.id })}>
+                  {e.kind === "약속" ? "아직 모름" : "아직 안 했음"}
+                </Button>
+                {e.case_id && <Button size="sm" variant="ghost" onClick={() => goCase(e.case_id!)}>사건 보기</Button>}
+              </div>
+            </li>
+          ))}
+        </ul>
+        <p className="pt-2 text-xs text-muted-foreground">아직이라고 답하면 3일 뒤에 다시 묻습니다. 그 전에 마감이 오면 마감 날에 묻습니다.</p>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -565,6 +618,7 @@ export default function HqPage() {
   const today = todayKst();
   const live = data.events.filter((e) => !e.voided_at);
   const openDues = live.filter((e) => e.kind !== "행동" && !e.outcome).sort(byDue);
+  const asks = openDues.filter((e) => needsAnswer(e, today));
   const toJudge = data.forecasts.filter((f) => !f.result && f.judge_on <= today);
   const lateWatch = data.watch.filter((w) => !w.last_ok_on || daysBetween(w.last_ok_on, today) >= w.every_days);
   const selected = data.cases.find((c) => c.id === caseId) ?? data.cases.find((c) => c.status === "진행") ?? data.cases[0];
@@ -599,7 +653,7 @@ export default function HqPage() {
       <Tabs value={tab} onValueChange={setTab}>
         <div className="overflow-x-auto">
           <TabsList>
-            <TabsTrigger value="today">상황판</TabsTrigger>
+            <TabsTrigger value="today">상황판{asks.length > 0 && ` ${asks.length}`}</TabsTrigger>
             <TabsTrigger value="files">자료함{drafts > 0 && ` ${drafts}`}</TabsTrigger>
             <TabsTrigger value="case">사건철</TabsTrigger>
             <TabsTrigger value="org">기관</TabsTrigger>
@@ -614,6 +668,7 @@ export default function HqPage() {
         </TabsContent>
 
         <TabsContent value="today" className="space-y-4">
+          <AskPanel asks={asks} today={today} act={act} goCase={goCase} />
           {drafts > 0 && (
             <button className="w-full rounded-md border border-primary p-3 text-left text-base font-medium" onClick={() => setTab("files")}>
               자료함에 살펴볼 자료가 {drafts}건 있습니다

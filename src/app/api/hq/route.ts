@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createAdminClient, fetchAllRows } from "@/lib/supabase";
 import {
   CASE_STATUS, KINDS, LABELS, LEVELS, ORGS, OUTCOMES, RESULTS, TIERS, VERIFIED, WATCH_RESULTS,
-  todayKst,
+  snoozeDate, todayKst,
   type HqAudit, type HqCase, type HqEvent, type HqForecast, type HqInbox, type HqOption, type HqRun, type HqWatch,
 } from "@/lib/hq";
 
@@ -201,6 +201,27 @@ async function run(b: Body): Promise<unknown> {
         outcome: pick(b, "outcome", OUTCOMES, "결과"),
         outcome_note: optText(b, "note", 500),
       });
+
+    case "event-reopen":
+      return update("hq_events", idOf(b), { outcome: null, outcome_note: null, snooze_until: null });
+
+    case "event-snooze": {
+      const id = idOf(b);
+      const { data: ev, error } = await sb.from("hq_events").select("due_on").eq("id", id).maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!ev?.due_on) throw new BadInput("날짜가 있는 기록이 아닙니다");
+      return update("hq_events", id, { snooze_until: snoozeDate(ev.due_on, todayKst()) });
+    }
+
+    case "event-postpone": {
+      const due = optDate(b, "due_on", "새 날짜");
+      if (!due) throw new BadInput("새 날짜를 적어주세요");
+      const { data, error } = await sb.rpc("hq_postpone", {
+        p_id: idOf(b), p_due: due, p_source: text(b, "source_text", "어떻게 알았는지", 500), p_today: todayKst(),
+      });
+      if (error) throw error.code === "P0001" ? new BadInput(error.message) : new Error(error.message);
+      return { ok: true, id: data };
+    }
 
     case "event-confirm-due":
       return update("hq_events", idOf(b), { due_confirmed: true });
