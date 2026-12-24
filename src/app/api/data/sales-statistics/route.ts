@@ -2,35 +2,32 @@ import { NextResponse } from "next/server";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const PAGE_SIZE = 1000;
 
-// ⚠️ src/lib/supabase.ts 의 공용 fetchAllRows 와는 별개 구현이다.
-// 공용 헬퍼는 supabase-js 쿼리 빌더를 받지만, 이쪽은 PostgREST URL 을 직접 조립해
-// fetch 로 호출한다(service_role 키 사용). 통합하면 변경 폭이 커져 그대로 둔다.
-// 정렬은 아래 URL 의 order=year,id 로 이미 고유키까지 지정돼 있다.
-async function fetchAllSalesRows(): Promise<any[]> {
-  const all: any[] = [];
-  let offset = 0;
+// 연도·등급별 합계는 DB 함수(race_sales_yearly)가 계산한다.
+// 전에는 4만 8천 행을 모두 읽어 와 더하느라 15초가 걸렸다.
+interface SalesYearlyRow {
+  year: number;
+  grade: string | null;
+  races: number;
+  total: number;
+}
 
-  while (true) {
-    // order 에 고유키(id) 필수 — year 만으로는 페이지 경계에서 행이 중복·누락된다 (CLAUDE.md 규칙 3)
-    const url = `${SUPABASE_URL}/rest/v1/race_sales?select=year,grade,s_합계&order=year,id&offset=${offset}&limit=${PAGE_SIZE}`;
-    const res = await fetch(url, {
-      headers: {
-        apikey: SUPABASE_KEY,
-        Authorization: `Bearer ${SUPABASE_KEY}`,
-      },
-    });
-
-    if (!res.ok) throw new Error(`Supabase error: ${res.status}`);
-
-    const rows = await res.json();
-    all.push(...rows);
-    if (rows.length < PAGE_SIZE) break;
-    offset += PAGE_SIZE;
-  }
-
-  return all;
+async function fetchSalesYearly(): Promise<SalesYearlyRow[]> {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/race_sales_yearly`, {
+    method: "POST",
+    cache: "no-store",
+    headers: {
+      apikey: SUPABASE_KEY,
+      Authorization: `Bearer ${SUPABASE_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: "{}",
+  });
+  if (!res.ok) throw new Error(`Supabase error: ${res.status}`);
+  const rows = (await res.json()) as SalesYearlyRow[];
+  // 무음 실패 금지: 비어 있으면 0원짜리 화면 대신 오류로 드러낸다
+  if (rows.length === 0) throw new Error("race_sales_yearly 결과가 비어 있음");
+  return rows;
 }
 
 // 가장 최근 연도의 마지막 수집 경주 날짜 (YYYY-MM-DD).
@@ -61,7 +58,7 @@ async function fetchLatestDate(year: number): Promise<string | null> {
 
 export async function GET() {
   try {
-    const rows = await fetchAllSalesRows();
+    const rows = await fetchSalesYearly();
 
     // 연도별 집계
     const yearMap = new Map<
@@ -90,18 +87,18 @@ export async function GET() {
         });
       }
       const s = yearMap.get(r.year)!;
-      const amt = r["s_합계"] || 0;
+      const amt = r.total;
       s.총매출 += amt;
 
       if (r.grade === "선발") {
         s.선발매출 += amt;
-        s.선발경주수++;
+        s.선발경주수 += r.races;
       } else if (r.grade === "우수") {
         s.우수매출 += amt;
-        s.우수경주수++;
+        s.우수경주수 += r.races;
       } else if (r.grade === "특선") {
         s.특선매출 += amt;
-        s.특선경주수++;
+        s.특선경주수 += r.races;
       }
     }
 
@@ -129,7 +126,7 @@ export async function GET() {
         ? { year: lastYear, lastDate: await fetchLatestDate(lastYear) }
         : null;
 
-    // 전체 매출 행을 매번 읽어 15초 넘게 걸리므로 응답을 1시간 캐싱한다 (수집은 하루 단위)
+    // 응답을 1시간 캐싱한다 (수집은 하루 단위)
     return NextResponse.json(
       { data, inProgress },
       { headers: { "Cache-Control": "public, s-maxage=3600, stale-while-revalidate=86400" } },

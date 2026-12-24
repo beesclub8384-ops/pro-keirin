@@ -42,23 +42,24 @@ export async function GET(req: Request) {
 
   let grade: string | null = null;
   if (racerId) {
-    const { data: entry } = await sb
+    // 최신 출주는 저장 순서(id)가 아니라 경주 날짜로 정한다.
+    // 지난 출주표를 나중에 채워 넣으면 id 가 더 커서 옛 등급이 최신으로 잡힌다.
+    const { data: entries } = await sb
       .from("decision_card_entries")
-      .select("dc_race_id")
+      .select("id, decision_card_races!inner(race_type, decision_card_pages!inner(date))")
       .eq("racer_id", racerId)
       .order("id", { ascending: false })
-      .limit(1)
-      .maybeSingle();
+      .limit(1000);
 
-    if (entry) {
-      const { data: race } = await sb
-        .from("decision_card_races")
-        .select("race_type")
-        .eq("id", entry.dc_race_id)
-        .maybeSingle();
-
-      grade = extractGrade(race?.race_type as string | null);
+    let latest: { date: string; raceType: string | null } | null = null;
+    for (const e of (entries ?? []) as unknown as Array<{
+      decision_card_races: { race_type: string | null; decision_card_pages: { date: string } };
+    }>) {
+      const race = e.decision_card_races;
+      const date = race.decision_card_pages.date;
+      if (!latest || date > latest.date) latest = { date, raceType: race.race_type };
     }
+    grade = extractGrade(latest?.raceType ?? null);
   }
 
   // 출주 이력이 없거나 race_type 이 등급 라벨이 아니면 racer_profiles.grade
