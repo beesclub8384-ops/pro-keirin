@@ -347,6 +347,46 @@ function WatchItem({ w, today, act }: { w: HqWatch; today: string; act: Act }) {
   );
 }
 
+function InboxPanel({ data, cases, today, act }: {
+  data: HqData; cases: { value: string; label: string }[]; today: string; act: Act;
+}) {
+  const run = data.lastRun;
+  const ranOn = run && todayKst(new Date(run.ran_at));
+  const late = !ranOn || daysBetween(ranOn, today) >= 2;
+  return (
+    <Section title={`새 소식 (${data.inbox.length}건)`}>
+      <p className={`pb-1 text-sm break-keep ${late || run?.result === "실패" ? "font-medium text-destructive" : "text-muted-foreground"}`}>
+        {run ? `마지막 확인 ${fmtDate(ranOn!)}, ${run.result}${run.note ? `. ${run.note}` : ""}` : "아직 한 번도 확인하지 않았습니다"}
+      </p>
+      {data.inbox.length === 0 ? <Empty>살펴볼 새 소식이 없습니다.</Empty> : (
+        <ul>
+          {data.inbox.map((n) => (
+            <li key={n.id} className="space-y-1 border-b py-3 last:border-b-0">
+              <p className="text-sm text-muted-foreground">{n.org}, {fmtDate(n.published_on)}</p>
+              <p className="text-base font-semibold break-keep">{n.title}</p>
+              <p className="text-sm break-keep">{n.body}</p>
+              <dl className="grid grid-cols-[5.5rem_1fr] gap-x-2 gap-y-1 text-sm break-keep">
+                {n.next_move && <><dt className="text-muted-foreground">다음 움직임</dt><dd>{n.next_move}</dd></>}
+                {n.other_view && <><dt className="text-muted-foreground">다른 가능성</dt><dd>{n.other_view}</dd></>}
+                {n.our_option && <><dt className="text-muted-foreground">할 수 있는 일</dt><dd>{n.our_option}</dd></>}
+              </dl>
+              <a href={n.source_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm underline">
+                {n.source_name} <ExternalLink className="size-3" />
+              </a>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                <AddForm button="사건에 넣기" fields={[{ key: "case_id", label: "사건", type: "select", options: cases }]}
+                  onSubmit={(v) => act("inbox-take", { id: n.id, ...v })} />
+                <Button size="sm" variant="ghost" onClick={() => act("inbox-drop", { id: n.id })}>버림</Button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {data.inbox.length > 0 && <p className="pt-2 text-xs text-muted-foreground">다음 움직임과 할 수 있는 일은 AI가 쓴 초안입니다. 원문을 확인한 뒤 쓰세요.</p>}
+    </Section>
+  );
+}
+
 function SignalPanel({ sig, error, cases, act }: {
   sig: HqSignalData | null; error: string; cases: { value: string; label: string }[]; act: Act;
 }) {
@@ -577,6 +617,7 @@ export default function HqPage() {
               </ul>
             )}
           </Section>
+          <InboxPanel data={data} cases={caseOptions} today={today} act={act} />
           <SignalPanel sig={sig} error={sigError} cases={caseOptions} act={act} />
           {toJudge.length > 0 && (
             <Section title="채점할 예측">

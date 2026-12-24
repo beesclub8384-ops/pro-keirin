@@ -96,7 +96,30 @@ export interface HqAudit {
   action: string;
 }
 
+/** 매일 도는 공개 자료 확인이 찾아 둔 소식 (사람이 고르기 전) */
+export interface HqInbox {
+  id: number;
+  org: string;
+  title: string;
+  body: string;
+  source_name: string;
+  source_url: string;
+  published_on: string | null;
+  next_move: string | null;
+  other_view: string | null;
+  our_option: string | null;
+}
+
+export interface HqRun {
+  ran_at: string;
+  result: string;
+  found: number;
+  note: string | null;
+}
+
 export interface HqData {
+  inbox: HqInbox[];
+  lastRun: HqRun | null;
   cases: HqCase[];
   events: HqEvent[];
   forecasts: HqForecast[];

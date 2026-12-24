@@ -3,7 +3,7 @@ import { createAdminClient, fetchAllRows } from "@/lib/supabase";
 import {
   CASE_STATUS, KINDS, LABELS, LEVELS, ORGS, OUTCOMES, RESULTS, TIERS, VERIFIED, WATCH_RESULTS,
   todayKst,
-  type HqAudit, type HqCase, type HqEvent, type HqForecast, type HqOption, type HqWatch,
+  type HqAudit, type HqCase, type HqEvent, type HqForecast, type HqInbox, type HqOption, type HqRun, type HqWatch,
 } from "@/lib/hq";
 
 /**
@@ -102,7 +102,7 @@ async function run(b: Body): Promise<unknown> {
       return { ok: true };
 
     case "all": {
-      const [cases, events, forecasts, options, watch, records, audit] = await Promise.all([
+      const [cases, events, forecasts, options, watch, records, audit, inbox, run] = await Promise.all([
         all<HqCase>("hq_cases"),
         all<HqEvent>("hq_events"),
         all<HqForecast>("hq_forecasts"),
@@ -110,9 +110,14 @@ async function run(b: Body): Promise<unknown> {
         all<HqWatch>("hq_watch"),
         all<{ id: number; title: string }>("records", "id, title"),
         sb.from("hq_audit").select("id, at, table_name, row_id, action").order("id", { ascending: false }).limit(30),
+        sb.from("hq_inbox").select("*").eq("status", "새것").order("id", { ascending: false }).limit(100),
+        sb.from("hq_runs").select("ran_at, result, found, note").order("id", { ascending: false }).limit(1),
       ]);
+      if (inbox.error) throw new Error(inbox.error.message);
+      if (run.error) throw new Error(run.error.message);
       if (audit.error) throw new Error(audit.error.message);
-      return { cases, events, forecasts, options, watch, records, audit: audit.data as HqAudit[] };
+      return { cases, events, forecasts, options, watch, records, audit: audit.data as HqAudit[],
+        inbox: inbox.data as HqInbox[], lastRun: (run.data[0] as HqRun | undefined) ?? null };
     }
 
     // 계산이 몇 초 걸려 화면이 따로 부른다. 실패해도 나머지 화면은 그대로 보인다.
@@ -146,6 +151,23 @@ async function run(b: Body): Promise<unknown> {
         goal: optText(b, "goal"),
         summary: optText(b, "summary"),
       });
+
+    // 새 소식을 사건에 넣거나 버린다. 넣을 때는 출처가 함께 옮겨지고 '미확인'으로 시작한다.
+    case "inbox-take": {
+      const id = idOf(b);
+      const case_id = idOf(b, "case_id");
+      const { data: it, error } = await sb.from("hq_inbox").select("*").eq("id", id).eq("status", "새것").maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!it) throw new BadInput("이미 처리한 소식입니다. 새로고침해주세요");
+      await insert("hq_events", {
+        case_id, org: it.org, kind: "행동", happened_on: it.published_on, body: `${it.title}. ${it.body}`,
+        label: "상대 주장", verified: "미확인", source_text: it.source_name, source_url: it.source_url,
+      });
+      return update("hq_inbox", id, { status: "넣음", handled_at: new Date().toISOString() });
+    }
+
+    case "inbox-drop":
+      return update("hq_inbox", idOf(b), { status: "버림", handled_at: new Date().toISOString() });
 
     case "case-status":
       return update("hq_cases", idOf(b), { status: pick(b, "status", CASE_STATUS, "상태") });
