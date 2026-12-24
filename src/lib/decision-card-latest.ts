@@ -344,7 +344,6 @@ export async function determineNextTarget(supabase: SupabaseClient): Promise<Tar
   const now = new Date();
   const kstNow = new Date(now.getTime() + 9 * 60 * 60 * 1000);
   const today = kstNow.toISOString().slice(0, 10);
-  const year = kstNow.getFullYear();
 
   // 오늘~14일 이내 race_schedule 조회
   const future = new Date(kstNow.getTime() + 14 * 24 * 60 * 60 * 1000);
@@ -361,19 +360,25 @@ export async function determineNextTarget(supabase: SupabaseClient): Promise<Tar
     return null;
   }
 
-  // 이미 수집된 decision_card_pages 조회
-  const { data: existing } = await supabase
+  // 이미 수집된 광명 decision_card_pages 조회
+  // - 연도는 "오늘의 해"가 아니라 일정에 나온 해로 조회한다. 12/31에 새해 1회차를 찾을 때
+  //   올해 1회차를 보고 이미 수집한 것으로 착각하지 않게 한다.
+  // - 경륜장도 맞춘다. 창원·부산의 같은 회차 번호가 광명 수집을 막지 않게 한다.
+  const years = [...new Set(schedule.map((s) => s.year))];
+  const { data: existing, error: existErr } = await supabase
     .from("decision_card_pages")
-    .select("round, day")
-    .eq("year", year);
+    .select("year, round, day")
+    .eq("venue", "광명")
+    .in("year", years);
+  if (existErr) throw new Error(`수집된 출주표 조회 실패: ${existErr.message}`);
 
   const existingSet = new Set(
-    (existing || []).map((p: { round: number; day: number }) => `${p.round}-${p.day}`)
+    (existing || []).map((p) => `${p.year}-${Number(p.round)}-${p.day}`)
   );
 
   // 아직 없는 첫 번째 타겟 반환
   for (const s of schedule) {
-    const key = `${s.round}-${s.day}`;
+    const key = `${s.year}-${s.round}-${s.day}`;
     if (!existingSet.has(key)) {
       return { year: s.year, round: s.round, day: s.day, date: s.date };
     }
