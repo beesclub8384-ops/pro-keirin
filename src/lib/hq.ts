@@ -1,0 +1,117 @@
+/**
+ * 상황실(/hq) 화면과 API 가 함께 쓰는 값·타입.
+ * ⚠️ 저장소가 public 이다. 실제 사건 내용·이름을 이 파일에 쓰지 말 것 (자료는 전부 DB).
+ */
+
+export const ORGS = ["광명", "창원", "부산", "교대노조", "문체부", "부산시", "우리 조합", "기타"] as const;
+/** 기관 카드로 보여줄 상대 기관 */
+export const TARGET_ORGS = ["광명", "창원", "부산", "교대노조"] as const;
+export const KINDS = ["행동", "약속", "기한"] as const;
+export const LABELS = ["사실", "상대 주장", "추정", "의견"] as const;
+export const VERIFIED = ["미확인", "한쪽 진술", "교차확인"] as const;
+export const OUTCOMES = ["지킴", "어김", "끝남"] as const;
+export const LEVELS = ["낮음", "반반", "높음"] as const;
+export const RESULTS = ["맞음", "틀림", "판정불가"] as const;
+export const TIERS = ["약", "중", "강", "안 함"] as const;
+export const WATCH_RESULTS = ["변화 없음", "변화 있음", "확인 못 함"] as const;
+export const CASE_STATUS = ["진행", "지켜보기", "종료"] as const;
+
+export interface HqCase {
+  id: number;
+  title: string;
+  orgs: string[];
+  goal: string | null;
+  summary: string | null;
+  status: string;
+}
+
+export interface HqEvent {
+  id: number;
+  case_id: number | null;
+  org: string;
+  dept: string | null;
+  kind: string;
+  happened_on: string | null;
+  due_on: string | null;
+  due_confirmed: boolean;
+  body: string;
+  label: string;
+  verified: string;
+  source_text: string | null;
+  source_url: string | null;
+  record_id: number | null;
+  outcome: string | null;
+  outcome_note: string | null;
+  voided_at: string | null;
+  void_reason: string | null;
+  created_at: string;
+}
+
+export interface HqForecast {
+  id: number;
+  case_id: number;
+  statement: string;
+  level: string;
+  reason: string;
+  alternative: string;
+  wrong_if: string;
+  judge_on: string;
+  result: string | null;
+  result_note: string | null;
+  created_at: string;
+}
+
+export interface HqOption {
+  id: number;
+  case_id: number;
+  tier: string;
+  todo: string;
+  gain: string | null;
+  cost: string | null;
+  reaction: string | null;
+  stop_when: string;
+  status: string;
+  decided_note: string | null;
+  decided_at: string | null;
+}
+
+export interface HqWatch {
+  id: number;
+  name: string;
+  org: string;
+  url: string | null;
+  what: string;
+  every_days: number;
+  last_ok_on: string | null;
+  last_try_on: string | null;
+  last_result: string | null;
+  last_note: string | null;
+}
+
+export interface HqAudit {
+  id: number;
+  at: string;
+  table_name: string;
+  row_id: number;
+  action: string;
+}
+
+export interface HqData {
+  cases: HqCase[];
+  events: HqEvent[];
+  forecasts: HqForecast[];
+  options: HqOption[];
+  watch: HqWatch[];
+  audit: HqAudit[];
+  records: { id: number; title: string }[];
+}
+
+/** 한국 날짜 YYYY-MM-DD. 서버(UTC)와 브라우저에서 같은 날이 나온다 */
+export function todayKst(now: Date = new Date()): string {
+  return now.toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" });
+}
+
+/** a 에서 b 까지 며칠 남았나 (음수면 지남) */
+export function daysBetween(a: string, b: string): number {
+  return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
+}

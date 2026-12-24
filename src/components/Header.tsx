@@ -55,6 +55,7 @@ const navItems: NavItem[] = [
   { label: "대납", href: "/vault" },
   { label: "문서함", href: "/records" },
   { label: "노조 분석", href: "/union-stats" },
+  { label: "상황실", href: "/hq" },
   { label: "출주횟수분석", href: "/analysis/starts-per-racer" },
 ];
 

@@ -1,0 +1,236 @@
+import { NextResponse } from "next/server";
+import { createAdminClient, fetchAllRows } from "@/lib/supabase";
+import {
+  CASE_STATUS, KINDS, LABELS, LEVELS, ORGS, OUTCOMES, RESULTS, TIERS, VERIFIED, WATCH_RESULTS,
+  todayKst,
+  type HqAudit, type HqCase, type HqEvent, type HqForecast, type HqOption, type HqWatch,
+} from "@/lib/hq";
+
+/**
+ * 상황실(/hq) API. /api/records 와 같은 방식이다.
+ * - 모든 요청은 POST { action, password, ...data }. 비밀번호는 RECORDS_PASSWORD 를 같이 쓴다.
+ * - hq_* 표는 RLS 정책이 0개라 이 라우트(service role)로만 읽고 쓴다.
+ * - 지우는 action 은 없다. 잘못 적은 기록은 '취소' 표시로 남긴다 (DB 트리거도 삭제를 막는다).
+ * - 외부로 보내는 기능은 없다. 결정은 사람이 하고 여기에는 기록만 한다.
+ */
+export const dynamic = "force-dynamic";
+
+type Body = Record<string, unknown> & { action?: string; password?: string };
+
+class BadInput extends Error {}
+
+function text(b: Body, key: string, name: string, max = 2000): string {
+  const v = String(b[key] ?? "").trim();
+  if (!v) throw new BadInput(`${name}을(를) 적어주세요`);
+  if (v.length > max) throw new BadInput(`${name}이(가) 너무 깁니다 (${max}자 이하)`);
+  return v;
+}
+
+function optText(b: Body, key: string, max = 2000): string | null {
+  const v = String(b[key] ?? "").trim();
+  if (v.length > max) throw new BadInput(`입력이 너무 깁니다 (${max}자 이하)`);
+  return v || null;
+}
+
+function pick<T extends string>(b: Body, key: string, list: readonly T[], name: string): T {
+  const v = String(b[key] ?? "");
+  if (!list.includes(v as T)) throw new BadInput(`${name}을(를) 골라주세요`);
+  return v as T;
+}
+
+function idOf(b: Body, key = "id"): number {
+  const v = Number(b[key]);
+  if (!Number.isSafeInteger(v) || v <= 0) throw new BadInput("번호가 올바르지 않습니다");
+  return v;
+}
+
+function optDate(b: Body, key: string, name: string): string | null {
+  const v = String(b[key] ?? "").trim();
+  if (!v) return null;
+  const t = /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T00:00:00Z`) : null;
+  if (!t || Number.isNaN(t.getTime()) || t.toISOString().slice(0, 10) !== v) {
+    throw new BadInput(`${name}이(가) 실제 날짜가 아닙니다`);
+  }
+  return v;
+}
+
+export async function POST(req: Request) {
+  const body = (await req.json().catch(() => null)) as Body | null;
+  if (!body || typeof body !== "object") {
+    return NextResponse.json({ error: "요청 형식이 올바르지 않습니다" }, { status: 400 });
+  }
+  const expected = process.env.RECORDS_PASSWORD;
+  if (!expected) {
+    return NextResponse.json(
+      { error: "서버에 비밀번호(RECORDS_PASSWORD)가 설정되지 않았습니다" },
+      { status: 500 },
+    );
+  }
+  if (typeof body.password !== "string" || body.password !== expected) {
+    return NextResponse.json({ error: "비밀번호가 틀렸습니다" }, { status: 401 });
+  }
+  try {
+    return NextResponse.json(await run(body));
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    if (e instanceof BadInput) return NextResponse.json({ error: message }, { status: 400 });
+    console.error("[hq]", body.action, message);
+    return NextResponse.json({ error: `저장하거나 불러오지 못했습니다: ${message}` }, { status: 500 });
+  }
+}
+
+async function run(b: Body): Promise<unknown> {
+  const sb = createAdminClient();
+
+  const insert = async (table: string, row: Record<string, unknown>) => {
+    const { data, error } = await sb.from(table).insert(row).select("id").single();
+    if (error) throw new Error(error.message);
+    return { ok: true, id: data.id };
+  };
+  // 없는 번호를 고치면 에러 없이 0행이 바뀐다. 바뀐 행이 없으면 실패로 돌려준다.
+  const update = async (table: string, id: number, row: Record<string, unknown>) => {
+    const { data, error } = await sb.from(table).update(row).eq("id", id).select("id");
+    if (error) throw new Error(error.message);
+    if (!data?.length) throw new BadInput("해당 기록을 찾을 수 없습니다. 새로고침해주세요");
+    return { ok: true };
+  };
+  const all = <T,>(table: string, cols = "*") =>
+    fetchAllRows<T>(sb.from(table).select(cols).order("id") as never, { orderedBy: "id" });
+
+  switch (b.action) {
+    case "auth":
+      return { ok: true };
+
+    case "all": {
+      const [cases, events, forecasts, options, watch, records, audit] = await Promise.all([
+        all<HqCase>("hq_cases"),
+        all<HqEvent>("hq_events"),
+        all<HqForecast>("hq_forecasts"),
+        all<HqOption>("hq_options"),
+        all<HqWatch>("hq_watch"),
+        all<{ id: number; title: string }>("records", "id, title"),
+        sb.from("hq_audit").select("id, at, table_name, row_id, action").order("id", { ascending: false }).limit(30),
+      ]);
+      if (audit.error) throw new Error(audit.error.message);
+      return { cases, events, forecasts, options, watch, records, audit: audit.data as HqAudit[] };
+    }
+
+    case "add-case":
+      return insert("hq_cases", {
+        title: text(b, "title", "사건 이름", 200),
+        orgs: [pick(b, "org", ORGS, "기관")],
+        goal: optText(b, "goal"),
+        summary: optText(b, "summary"),
+      });
+
+    case "case-status":
+      return update("hq_cases", idOf(b), { status: pick(b, "status", CASE_STATUS, "상태") });
+
+    case "add-event": {
+      const kind = pick(b, "kind", KINDS, "종류");
+      const label = pick(b, "label", LABELS, "구분");
+      const due_on = optDate(b, "due_on", "기한");
+      const source_text = optText(b, "source_text", 500);
+      const source_url = optText(b, "source_url", 1000);
+      const record_id = b.record_id ? idOf(b, "record_id") : null;
+      if (kind !== "행동" && !due_on) throw new BadInput("약속과 기한에는 날짜가 필요합니다");
+      if (source_url && !/^https?:\/\//.test(source_url)) throw new BadInput("주소는 http로 시작해야 합니다");
+      if (label === "사실" && !source_text && !source_url && !record_id) {
+        throw new BadInput("출처가 없으면 '사실'로 저장할 수 없습니다. 출처를 적거나 '의견'·'추정'으로 바꿔주세요");
+      }
+      return insert("hq_events", {
+        case_id: b.case_id ? idOf(b, "case_id") : null,
+        org: pick(b, "org", ORGS, "기관"),
+        dept: optText(b, "dept", 100),
+        kind, label, due_on, source_text, source_url, record_id,
+        happened_on: optDate(b, "happened_on", "날짜"),
+        due_confirmed: b.due_confirmed === true,
+        verified: pick(b, "verified", VERIFIED, "확인 상태"),
+        body: text(b, "body", "내용"),
+      });
+    }
+
+    case "event-outcome":
+      return update("hq_events", idOf(b), {
+        outcome: pick(b, "outcome", OUTCOMES, "결과"),
+        outcome_note: optText(b, "note", 500),
+      });
+
+    case "event-confirm-due":
+      return update("hq_events", idOf(b), { due_confirmed: true });
+
+    case "event-void":
+      return update("hq_events", idOf(b), {
+        voided_at: new Date().toISOString(),
+        void_reason: text(b, "note", "취소하는 이유", 500),
+      });
+
+    case "add-forecast": {
+      const judge_on = optDate(b, "judge_on", "채점일");
+      if (!judge_on) throw new BadInput("채점일을 적어주세요");
+      if (judge_on <= todayKst()) throw new BadInput("채점일은 오늘보다 뒤여야 합니다");
+      return insert("hq_forecasts", {
+        case_id: idOf(b, "case_id"),
+        statement: text(b, "statement", "예측 문장"),
+        level: pick(b, "level", LEVELS, "가능성"),
+        reason: text(b, "reason", "그렇게 보는 이유"),
+        alternative: text(b, "alternative", "다른 가능성"),
+        wrong_if: text(b, "wrong_if", "틀린 것으로 볼 조건"),
+        judge_on,
+      });
+    }
+
+    case "judge":
+      return update("hq_forecasts", idOf(b), {
+        result: pick(b, "result", RESULTS, "채점 결과"),
+        result_note: optText(b, "note", 500),
+        judged_at: new Date().toISOString(),
+      });
+
+    case "add-option":
+      return insert("hq_options", {
+        case_id: idOf(b, "case_id"),
+        tier: pick(b, "tier", TIERS, "강도"),
+        todo: text(b, "todo", "할 일"),
+        gain: optText(b, "gain"),
+        cost: optText(b, "cost"),
+        reaction: optText(b, "reaction"),
+        stop_when: text(b, "stop_when", "멈출 때"),
+      });
+
+    case "decide-option": {
+      const id = idOf(b);
+      const status = pick(b, "status", ["채택", "접음", "검토"] as const, "결정");
+      if (status === "채택") {
+        const { data: opt, error } = await sb.from("hq_options").select("case_id, tier").eq("id", id).maybeSingle();
+        if (error) throw new Error(error.message);
+        if (!opt) throw new BadInput("해당 대응안을 찾을 수 없습니다");
+        if (opt.tier === "강") {
+          const { count, error: cErr } = await sb.from("hq_events").select("id", { count: "exact", head: true })
+            .eq("case_id", opt.case_id).eq("label", "사실").is("voided_at", null);
+          if (cErr) throw new Error(cErr.message);
+          if (!count) throw new BadInput("출처 있는 '사실' 기록이 하나도 없어 '강' 안은 채택할 수 없습니다");
+        }
+      }
+      return update("hq_options", id, {
+        status,
+        decided_note: optText(b, "note", 500),
+        decided_at: status === "검토" ? null : new Date().toISOString(),
+      });
+    }
+
+    case "watch-check": {
+      const result = pick(b, "result", WATCH_RESULTS, "확인 결과");
+      const today = todayKst();
+      return update("hq_watch", idOf(b), {
+        last_result: result,
+        last_try_on: today,
+        last_note: optText(b, "note", 500),
+        ...(result === "확인 못 함" ? {} : { last_ok_on: today }),
+      });
+    }
+
+    default:
+      throw new BadInput("알 수 없는 요청입니다");
+  }
+}
