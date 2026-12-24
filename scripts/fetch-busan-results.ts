@@ -479,7 +479,19 @@ async function fetchResultPage(ymd: string): Promise<string> {
   const url = `https://www.spo1.or.kr/race/raceResult.do?RACEYY=${year}&RACEDATE=${ymd}&gubun=Y`;
   const res = await spo1Fetch(url, { headers: { "User-Agent": UA } });
   if (!res.ok) throw new Error(`raceResult HTTP ${res.status} (${ymd})`);
-  return res.text();
+  const html = await res.text();
+  // 접속이 막히면 200 으로 차단 화면이 온다 → "경주 없음"으로 읽지 말고 실패로 끝낸다.
+  // 정상 결과 화면은 경주가 없는 날에도 자기 주소(raceResult.do)를 담고 있다.
+  if (html.includes("차단페이지") || !html.includes("raceResult.do")) {
+    throw new Error(`부산 누리집이 경주결과 대신 다른 화면을 보냈습니다 (접속 차단 의심, ${ymd})`);
+  }
+  return html;
+}
+
+// 그날 결과가 올라온 경륜장. 부산 화면에는 수신경주(광명·창원) 결과도 함께 실린다.
+function venuesOnPage(html: string, ymd: string): Set<string> {
+  const re = /layer_open\('layerWrap4','\d+','(\d{8})','(부산|창원|광명)\d+R/g;
+  return new Set([...html.matchAll(re)].filter((m) => m[1] === ymd).map((m) => m[2]));
 }
 
 // ---------- Supabase 적재 ----------
@@ -664,19 +676,22 @@ async function existingBusanDates(year: number): Promise<Set<string>> {
 }
 
 // ---------- 단일 날짜 수집 ----------
-async function collectOne(ymd: string): Promise<number> {
+async function collectOne(ymd: string): Promise<{ count: number; busanOff: boolean }> {
   const html = await fetchResultPage(ymd);
   const races = parseResultPage(html, ymd);
   if (races.length === 0) {
-    console.log(`  ${ymd}: 부산 확정 경주 없음`);
-    return 0;
+    // 다른 경륜장 결과는 있는데 부산만 없으면 부산이 쉬는 날이다 (예: 그랑프리 주간)
+    const venues = venuesOnPage(html, ymd);
+    const busanOff = venues.size > 0 && !venues.has(VENUE);
+    console.log(`  ${ymd}: ${busanOff ? "부산 경주 없는 날 (수신경주만 있음)" : "부산 확정 경주 없음"}`);
+    return { count: 0, busanOff };
   }
   console.log(
     `  ${ymd} (${races[0].round}회 ${races[0].day}일차): 부산 ${races.length}경주`,
   );
   await fetchBusanViolations(races);
   await seedToSupabase(races);
-  return races.length;
+  return { count: races.length, busanOff: false };
 }
 
 // ---------- CLI 파싱 ----------
@@ -722,7 +737,7 @@ async function main() {
         continue;
       }
       try {
-        total += await collectOne(ymd);
+        total += (await collectOne(ymd)).count;
       } catch (err) {
         console.error(
           `  ERROR ${ymd}:`,
@@ -764,10 +779,10 @@ async function main() {
   }
 
   try {
-    const n = await collectOne(targetYmd);
+    const { count: n, busanOff } = await collectOne(targetYmd);
     console.log(`\n=== 완료: ${targetYmd} 부산 ${n}경주 적재 ===`);
     // --date yesterday: 전날은 경주일(위에서 확인)이고 경주가 다 끝났으므로 0경주면 누락. 실패로 끝내 알림이 오게 한다.
-    if (rawDateArg === "yesterday" && n === 0) {
+    if (rawDateArg === "yesterday" && n === 0 && !busanOff) {
       console.error(`❌ 전날(${targetYmd}) 부산 경주결과 누락: 경주일인데 0경주 적재`);
       process.exit(1);
     }

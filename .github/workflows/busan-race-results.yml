@@ -15,17 +15,29 @@ on:
     # 최종 sweep: UTC 11:00 (KST 20:00) - 모든 경주 확정 후 최종 수집
     - cron: '0 11 * * 0,1,4,5,6'
   workflow_dispatch:
+    inputs:
+      date:
+        description: '다시 수집할 날짜 (YYYYMMDD, 비우면 전날+오늘)'
+        required: false
+
+# 2026-12-24: 부산 누리집이 GitHub 서버(해외)에 차단 화면을 보내기 시작해 국내 PC로 옮김 (창원과 같은 방식)
+# self-hosted Windows 러너: PowerShell 스크립트 실행 정책 차단 회피 → cmd로 실행
+defaults:
+  run:
+    shell: cmd
 
 jobs:
   fetch-and-seed:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    runs-on: [self-hosted, Windows]
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           lfs: false
+          # node_modules를 실행 사이에 남겨 둔다 (매번 재설치하면 15분 초과)
+          clean: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -34,7 +46,11 @@ jobs:
           cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci
+        env:
+          # puppeteer 설치 시 크롬(수백 MB) 다운로드 생략 — 이 수집 스크립트들은 puppeteer 미사용
+          PUPPETEER_SKIP_DOWNLOAD: "true"
+        # package-lock.json이 지난 설치 때와 같으면 건너뛰고, 바뀌었을 때만 npm ci
+        run: fc /b package-lock.json node_modules\.ci-lock >nul 2>&1 || (npm ci && copy /y package-lock.json node_modules\.ci-lock)
 
       # 예약 실행이 자정을 넘겨 밀려도 전날 경주가 빠지지 않도록 전날 → 오늘 순서로 수집 (upsert 라 중복 없음).
       # 전날 단계는 결과가 덜 들어오면 실패 → GitHub 실패 알림. 그래도 오늘 단계는 계속 실행.
@@ -50,3 +66,11 @@ jobs:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: npx tsx scripts/fetch-busan-results.ts --date today
+
+      - name: Fetch Busan race results (chosen date)
+        if: ${{ !cancelled() && inputs.date }}
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          RACE_DATE: ${{ inputs.date }}
+        run: npx tsx scripts/fetch-busan-results.ts --date "%RACE_DATE%"
