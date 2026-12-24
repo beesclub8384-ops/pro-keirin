@@ -56,6 +56,15 @@ export function rowToRestaurant(row: GyeongshullinRow): GyeongshullinRestaurant 
   };
 }
 
+/** 공개 API 용 — 선수가 보낸 원문 메모(rawNote)는 관리자 화면에서만 쓰므로 뺀다 */
+export function rowToPublicRestaurant(
+  row: GyeongshullinRow,
+): Omit<GyeongshullinRestaurant, "rawNote"> {
+  const { rawNote, ...rest } = rowToRestaurant(row);
+  void rawNote;
+  return rest;
+}
+
 export function extractRegion(address: string): string {
   if (!address) return "";
   const trimmed = address.trim();

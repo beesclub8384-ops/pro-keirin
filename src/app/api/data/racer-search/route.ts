@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabase, getDistinctYears } from "@/lib/supabase";
 import { transformRacerProfile, transformRanking } from "@/lib/db-transformers";
+import { nameVariants } from "@/lib/racer-names";
 
 export async function GET(request: NextRequest) {
   try {
@@ -20,10 +21,19 @@ export async function GET(request: NextRequest) {
     }
 
     // Search racer profiles with name matching
+    // 두 글자 이름은 DB 에 공백이 1~2칸 들어 있어 "허남" 으로는 안 잡힌다 → 표기 후보를 모두 찾는다
+    // (or 필터 문법에 쓰이는 문자는 이름에 올 수 없으므로 지운다)
+    const safe = query.replace(/["\\,()%*]/g, "");
+    if (safe.trim().length === 0) {
+      return NextResponse.json({ query, results: [] });
+    }
+    const nameFilter = nameVariants(safe)
+      .map((v) => `name.ilike."%${v}%"`)
+      .join(",");
     let profileQuery = supabase
       .from("racer_profiles")
       .select("*")
-      .ilike("name", `%${query}%`)
+      .or(nameFilter)
       .order("year", { ascending: false })
       .limit(200);
 

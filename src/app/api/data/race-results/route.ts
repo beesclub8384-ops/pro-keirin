@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabase, fetchAllRows } from "@/lib/supabase";
 import { transformRaceWithResults } from "@/lib/db-transformers";
+import { nameKey, nameVariants } from "@/lib/racer-names";
 
 // 동적 라우트(searchParams 의존)라 revalidate 무효 → 응답 Cache-Control 헤더로 캐싱
 // 연도/회차 목록: 1시간 / 경주 상세: 5분
@@ -146,7 +147,8 @@ export async function GET(request: NextRequest) {
     const unionTypeByName = new Map<string, string>();
 
     if (nameSet.size > 0) {
-      const names = Array.from(nameSet);
+      // 두 글자 이름은 표기(공백 수)가 표마다 달라 후보를 모두 넣어 조회한다
+      const names = Array.from(new Set(Array.from(nameSet).flatMap(nameVariants)));
       let profileYear = yearNum;
       const { count: profileCount } = await supabase
         .from("racer_profiles")
@@ -175,7 +177,7 @@ export async function GET(request: NextRequest) {
           for (const r of profileRows) {
             const raw = (r.training as string) || "";
             const location = raw.split("/")[0].trim();
-            trainingByName.set(r.name, location);
+            trainingByName.set(nameKey(r.name as string), location);
             if (r.union_type) unionTypeByName.set(r.name, r.union_type as string);
           }
         }
@@ -184,7 +186,7 @@ export async function GET(request: NextRequest) {
 
     // Attach training to result rows
     for (const r of resultRows) {
-      (r as Record<string, unknown>).training = trainingByName.get(r.name as string) || "";
+      (r as Record<string, unknown>).training = trainingByName.get(nameKey(r.name as string)) || "";
       (r as Record<string, unknown>).union_type = unionTypeByName.get(r.name as string) ?? null;
     }
 

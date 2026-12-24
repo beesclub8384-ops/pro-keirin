@@ -188,7 +188,7 @@ export async function GET(request: NextRequest) {
         const chunk = racerIds.slice(i, i + 200);
         const { data: profileRows } = await supabase
           .from("racer_profiles")
-          .select("racer_id, training, union_type")
+          .select("racer_id, name, training, union_type")
           .eq("year", profileYear)
           .in("racer_id", chunk);
         if (profileRows) {
@@ -196,6 +196,10 @@ export async function GET(request: NextRequest) {
             const raw = (r.training as string) || "";
             const location = raw.split("/")[0].trim();
             trainingMap.set(r.racer_id, location);
+            // racer_ids 에 아직 없는 선수(신인 등)는 프로필 이름으로 채운다
+            if (!nameMap.get(r.racer_id) && r.name) {
+              nameMap.set(r.racer_id, (r.name as string).replace(/\s+/g, " ").trim());
+            }
             if (r.union_type) unionTypeMap.set(r.racer_id, r.union_type as string);
           }
         }

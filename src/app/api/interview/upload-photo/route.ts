@@ -112,6 +112,34 @@ export async function POST(req: Request) {
   const sb = createAdminClient();
   const timestamp = Date.now();
 
+  // 발급된 폼 링크에서 온 요청인지 확인한다
+  const formToken = form.get("formToken");
+  if (typeof formToken !== "string" || !formToken) {
+    return NextResponse.json(
+      { error: "페이지를 새로고침한 뒤 다시 시도해주세요" },
+      { status: 403 },
+    );
+  }
+  const { data: interviewReq, error: reqErr } = await sb
+    .from("interview_requests")
+    .select("id, status")
+    .eq("id", requestId)
+    .eq("form_token", formToken)
+    .maybeSingle();
+  if (reqErr) {
+    console.error("[upload-photo] request lookup error:", reqErr.message);
+    return NextResponse.json({ error: "요청 확인에 실패했습니다" }, { status: 500 });
+  }
+  if (
+    !interviewReq ||
+    (interviewReq.status !== "sent" && interviewReq.status !== "in_progress")
+  ) {
+    return NextResponse.json(
+      { error: "사진을 올릴 수 없는 인터뷰 링크입니다" },
+      { status: 403 },
+    );
+  }
+
   // 1) 항상 JPEG 로 정규화. 실패하면 저장하지 않는다 —
   //    표시 불가능한 원본(HEIC 등)을 그대로 넣으면 화면에 alt 텍스트만 남는 무음 실패가 된다.
   let uploadBuffer: Buffer;

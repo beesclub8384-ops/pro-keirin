@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase";
 import {
-  rowToRestaurant,
+  rowToPublicRestaurant,
   type GyeongshullinRow,
 } from "@/lib/gyeongshullin";
 
@@ -32,5 +32,5 @@ export async function GET(
   if (!data) {
     return NextResponse.json({ error: "not found" }, { status: 404 });
   }
-  return NextResponse.json(rowToRestaurant(data as GyeongshullinRow));
+  return NextResponse.json(rowToPublicRestaurant(data as GyeongshullinRow));
 }

@@ -129,7 +129,11 @@ export async function GET() {
         ? { year: lastYear, lastDate: await fetchLatestDate(lastYear) }
         : null;
 
-    return NextResponse.json({ data, inProgress });
+    // 전체 매출 행을 매번 읽어 15초 넘게 걸리므로 응답을 1시간 캐싱한다 (수집은 하루 단위)
+    return NextResponse.json(
+      { data, inProgress },
+      { headers: { "Cache-Control": "public, s-maxage=3600, stale-while-revalidate=86400" } },
+    );
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Unknown error";
     return NextResponse.json({ error: msg }, { status: 500 });

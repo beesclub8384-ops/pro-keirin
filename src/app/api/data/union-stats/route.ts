@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import racersData from "@/data/all-racer-names.json";
+import { getLatestGrades } from "@/lib/latest-grades";
+import { nameKey } from "@/lib/racer-names";
 
 // 조직 분류는 DB(racer_profiles.union_type) 단일 소스에서 조회한다.
 //   union_type='pkru' → pro (프로경륜선수노조, 2노조)
 //   union_type='gray' → gray (회색지대)
-//   그 외(korru/NULL/미매칭) → kor (한국경륜노조, 1노조)
+//   그 외(korru/NULL/미매칭) → kor (1노조가 대부분이지만 3노조·미가입도 섞여 있다)
 type Org = "pro" | "kor" | "gray";
 
 const GRADES = ["SS", "S1", "S2", "S3", "A1", "A2", "A3", "B1", "B2", "B3", "--"] as const;
@@ -104,13 +106,19 @@ export async function GET() {
       }
     }
 
+    // 등급은 racer_profiles 최신 연도에서 읽는다 (명단 파일의 등급은 갱신되지 않는다)
+    const { gradeByName, year: gradeYear } = await getLatestGrades();
+
     // 2) 575명에 조직/나이/등급 부여
-    const racers = (racersData as Array<{ name: string; grade: string; cohort: string; initial: string }>).map((r) => ({
-      name: r.name,
-      grade: (GRADES as readonly string[]).includes(r.grade) ? (r.grade as Grade) : ("--" as Grade),
-      org: classify(r.name, unionTypeByName),
-      age: ageByName.get(r.name) ?? null,
-    }));
+    const racers = (racersData as Array<{ name: string }>).map((r) => {
+      const grade = gradeByName.get(nameKey(r.name)) ?? "--";
+      return {
+        name: r.name,
+        grade: (GRADES as readonly string[]).includes(grade) ? (grade as Grade) : ("--" as Grade),
+        org: classify(r.name, unionTypeByName),
+        age: ageByName.get(nameKey(r.name)) ?? null,
+      };
+    });
 
     // 3) 집계
     const summary: Record<Org | "total", number> = { pro: 0, kor: 0, gray: 0, total: racers.length };
@@ -173,6 +181,7 @@ export async function GET() {
       {
         asOf: today.toISOString().slice(0, 10),
         refYear,
+        gradeYear,
         summary,
         gradeByOrg,
         ageByOrg,

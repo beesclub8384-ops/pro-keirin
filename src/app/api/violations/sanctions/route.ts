@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSupabase } from "@/lib/supabase";
+import { getSupabase, fetchAllRows } from "@/lib/supabase";
 
 // 동적 라우트(searchParams 의존)라 revalidate 무효 → 응답 Cache-Control 헤더로 캐싱
 const CACHE = "public, s-maxage=3600, stale-while-revalidate=86400";
@@ -37,48 +37,34 @@ export async function GET(request: NextRequest) {
     const { data, count, error } = await query.range(offset, offset + limit - 1);
     if (error) throw error;
 
-    const { data: years } = await supabase
-      .from("judge_sanctions")
-      .select("race_year")
-      .eq("venue", venue)
-      .not("race_year", "is", null)
-      .order("race_year", { ascending: false });
-    const uniqueYears = [...new Set((years || []).map((r) => r.race_year))];
+    // 연도 목록·유형별·조항별 건수는 전체 행을 한 번 읽어 센다.
+    // 광명은 1,000건이 넘어 페이지를 나누지 않으면 에러 없이 1,000건에서 잘린다 (CLAUDE.md 규칙 3)
+    const allRows = await fetchAllRows<{
+      race_year: number | null;
+      sanction_type: string | null;
+      regulation: string | null;
+    }>(
+      supabase
+        .from("judge_sanctions")
+        .select("race_year, sanction_type, regulation")
+        .eq("venue", venue)
+        .order("id", { ascending: true }),
+      { orderedBy: "id" },
+    );
 
-    const { data: types } = await supabase
-      .from("judge_sanctions")
-      .select("sanction_type")
-      .eq("venue", venue)
-      .not("sanction_type", "is", null);
-    const uniqueTypes = [...new Set((types || []).map((r) => r.sanction_type))];
-
-    const { data: typeCounts } = await supabase
-      .from("judge_sanctions")
-      .select("sanction_type")
-      .eq("venue", venue);
+    const yearSet = new Set<number>();
     const typeCountMap: Record<string, number> = {};
-    for (const r of typeCounts || []) {
-      if (r.sanction_type) {
-        typeCountMap[r.sanction_type] = (typeCountMap[r.sanction_type] || 0) + 1;
-      }
-    }
-
-    // regulation별 집계
-    const { data: regCounts } = await supabase
-      .from("judge_sanctions")
-      .select("regulation")
-      .eq("venue", venue)
-      .not("regulation", "is", null);
-    const regulationStats: { regulation: string; count: number }[] = [];
     const regMap = new Map<string, number>();
-    for (const r of regCounts || []) {
-      if (r.regulation) {
-        regMap.set(r.regulation, (regMap.get(r.regulation) || 0) + 1);
-      }
+    for (const r of allRows) {
+      if (r.race_year !== null) yearSet.add(r.race_year);
+      if (r.sanction_type) typeCountMap[r.sanction_type] = (typeCountMap[r.sanction_type] || 0) + 1;
+      if (r.regulation) regMap.set(r.regulation, (regMap.get(r.regulation) || 0) + 1);
     }
-    for (const [reg, cnt] of regMap) {
-      regulationStats.push({ regulation: reg, count: cnt });
-    }
+    const uniqueYears = [...yearSet].sort((x, y) => y - x);
+    const uniqueTypes = Object.keys(typeCountMap);
+    const regulationStats: { regulation: string; count: number }[] = [...regMap].map(
+      ([regulation, count]) => ({ regulation, count }),
+    );
     regulationStats.sort((a, b) => b.count - a.count);
 
     return NextResponse.json(
