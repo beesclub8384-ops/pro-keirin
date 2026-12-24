@@ -1,7 +1,4 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "functions": {
-    "src/app/api/data/sales-statistics/route.ts": { "regions": ["icn1"] },
-    "src/app/api/interview/team/route.ts": { "regions": ["icn1"] }
-  }
+  "regions": ["icn1"]
 }
