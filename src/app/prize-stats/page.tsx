@@ -424,7 +424,8 @@ function Tab2Grade({ data }: { data: ApiData }) {
                   const g = gapMap.get(y);
                   const gPrev = gapMap.get(y - 1);
                   const hasData = g && gPrev;
-                  const announced = (y === 2025 || y === 2024) ? "2.35%" : "-";
+                  // 2024년 상금협약 제1조(2023년 성적상금 실지급액 기준 2.35%). 2025년 협약에는 인상률이 없다.
+                  const announced = y === 2024 ? "2.35%" : "-";
                   const calcDiff = (grade: string) => {
                     if (!hasData) return "-";
                     const cur = g[grade]?.[1], prev = gPrev[grade]?.[1];
