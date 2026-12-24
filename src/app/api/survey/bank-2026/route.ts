@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase';
+import { BANK_SURVEY_CLOSED } from '@/lib/survey/bank-survey-status';
 
 // 허용 가능한 DB 컬럼 목록 (화이트리스트)
 const ALLOWED_COLUMNS = new Set([
@@ -77,6 +78,10 @@ function validatePayload(body: Record<string, unknown>): string | null {
 }
 
 export async function POST(req: NextRequest) {
+  if (BANK_SURVEY_CLOSED) {
+    return NextResponse.json({ error: '설문이 마감되었습니다.' }, { status: 410 });
+  }
+
   try {
     const body = await req.json();
 
