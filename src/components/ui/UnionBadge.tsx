@@ -1,6 +1,6 @@
 // 노조 분류 뱃지
 //   pkru  → 파란 원 'P'  (프로경륜선수노동조합, 2노조)
-//   korru → 파란 원 + 흰 세모 (한국경륜노동조합, 1노조)
+//   korru → 파란 원 + 흰 세모 (기타 — 1·2노조 외)
 //   gray  → 회색 원 + 흰 세모 (회색지대/미분류)
 //   그 외(null/undefined) → 무표시
 export type UnionType = "pkru" | "gray" | "korru" | null | undefined;
@@ -25,7 +25,7 @@ export function UnionBadge({ unionType }: UnionBadgeProps) {
     return (
       <span
         className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-blue-600 ml-1"
-        title="한국경륜노동조합(KORRU) 소속"
+        title="기타 (1·2노조 외)"
       >
         {/* 흰색 세모 (▲) — CSS 삼각형 */}
         <span

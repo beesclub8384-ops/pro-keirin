@@ -78,9 +78,16 @@ const VENUES = ["광명", "창원", "부산"] as const;
 export default function DecisionCardPage() {
   return (
     <Suspense fallback={<div className="p-8 text-muted-foreground">로딩 중...</div>}>
-      <DecisionCardContent />
+      <DecisionCardKeyed />
     </Suspense>
   );
+}
+
+// 달력·메뉴에서 다른 날짜로 이동하면 주소만 바뀌고 화면은 그대로였다 → 날짜가 바뀌면 새로 연다.
+// venue 는 아래에서 주소와 서로 맞추므로 key 에 넣지 않는다 (넣으면 경륜장을 고를 때마다 초기화된다)
+function DecisionCardKeyed() {
+  const sp = useSearchParams();
+  return <DecisionCardContent key={`${sp.get("year")}|${sp.get("round")}|${sp.get("day")}|${sp.get("t")}`} />;
 }
 
 function DecisionCardContent() {
@@ -103,6 +110,13 @@ function DecisionCardContent() {
   const [selectedDay, setSelectedDay] = useState("");
   const [pages, setPages] = useState<DecisionPage[]>([]);
   const [loading, setLoading] = useState(false);
+
+  // 상단 메뉴로 경륜장을 바꾼 경우: 주소의 venue 가 바뀌면 선택값도 맞춘다
+  const [prevUrlVenue, setPrevUrlVenue] = useState(initialVenue);
+  if (prevUrlVenue !== initialVenue) {
+    setPrevUrlVenue(initialVenue);
+    if (venue !== initialVenue) setVenue(initialVenue);
+  }
 
   // venue → URL ?venue=창원 동기화 (광명은 기본값이라 파라미터 생략)
   useEffect(() => {
@@ -246,6 +260,12 @@ function DecisionCardContent() {
         </Select>
       </div>
 
+      {venue === "부산" && (
+        <p className="text-xs text-muted-foreground">
+          부산 출주표의 회차 번호는 창원 회차를 따라 저장돼 있어 부산 경주결과의 회차 번호와 다릅니다. 날짜로 확인해 주세요.
+        </p>
+      )}
+
       {/* Content */}
       {loading ? (
         <div className="flex items-center justify-center py-20 text-muted-foreground">
@@ -268,7 +288,7 @@ function DecisionCardContent() {
                     <CardTitle className="text-lg">{race.raceNo}경주</CardTitle>
                     <Badge variant="outline">{page.date}</Badge>
                     <Badge variant="secondary">{race.startTime}</Badge>
-                    <Badge variant="secondary">{race.laps}주회</Badge>
+                    {race.laps && <Badge variant="secondary">{race.laps}주회</Badge>}
                     <Badge>{race.raceType}</Badge>
                   </div>
                 </CardHeader>
@@ -280,10 +300,9 @@ function DecisionCardContent() {
                           <TableHead className="w-12">번호</TableHead>
                           <TableHead className="w-20">선수명</TableHead>
                           <TableHead className="w-20">기수/나이</TableHead>
-                          <TableHead className="w-20">승률(광명)</TableHead>
+                          <TableHead className="w-20">{venue === "광명" ? "승률(광명)" : "승률"}</TableHead>
                           <TableHead className="w-20">연대율</TableHead>
                           <TableHead className="w-20">삼연대율</TableHead>
-                          <TableHead className="w-24">입상(1/2/3)</TableHead>
                           <TableHead>등급조정</TableHead>
                           <TableHead className="w-20">최근3회</TableHead>
                           <TableHead className="w-24">성적순위</TableHead>
@@ -310,7 +329,7 @@ function DecisionCardContent() {
                               </span>
                             </TableCell>
                             {entry.isAbsent ? (
-                              <TableCell colSpan={8} className="text-center text-xs text-muted-foreground">—</TableCell>
+                              <TableCell colSpan={7} className="text-center text-xs text-muted-foreground">—</TableCell>
                             ) : (
                               <>
                                 <TableCell className="text-sm">
@@ -319,9 +338,6 @@ function DecisionCardContent() {
                                 <TableCell className="font-medium">{entry.winRateVenue}%</TableCell>
                                 <TableCell>{entry.top2RateVenue}%</TableCell>
                                 <TableCell>{entry.top3RateVenue}%</TableCell>
-                                <TableCell className="text-sm">
-                                  {entry.place1st}/{entry.place2nd}/{entry.place3rd}
-                                </TableCell>
                                 <TableCell className="text-xs">{entry.gradeAdjust}</TableCell>
                                 <TableCell className="font-mono text-sm">
                                   {entry.recent3ScoreTotal}

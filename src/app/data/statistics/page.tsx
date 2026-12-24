@@ -65,7 +65,7 @@ export default function StatisticsPage() {
       <div>
         <h1 className="text-2xl font-bold">통계</h1>
         <p className="text-sm text-muted-foreground mt-1">
-          광명 경륜 연도별 출주 통계 (2003~)
+          광명·창원·부산 합산 연도별 출주 통계 (2003~2025년)
         </p>
       </div>
 

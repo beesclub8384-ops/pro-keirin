@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, useRef, useCallback, useMemo } from "react";
+import { Suspense, useEffect, useState, useRef, useCallback, useMemo } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   BarChart,
   Bar,
@@ -101,6 +102,7 @@ const AGE_KEYS = ["20-24", "25-29", "30-34", "35-39", "40-44", "45-49", "50-54",
 interface UnionStats {
   asOf: string;
   refYear: number;
+  gradeYear: number;
   summary: { pro: number; kor: number; gray: number; total: number };
   gradeByOrg: Record<Org, Record<string, number>>;
   ageByOrg: Record<Org, Record<string, number>>;
@@ -156,7 +158,7 @@ function StatsSection({ stats }: { stats: UnionStats }) {
           <CardContent className="p-4">
             <div className="text-xs text-muted-foreground">SS등급</div>
             <div className="mt-1 text-xl font-bold text-foreground">
-              {stats.ssByOrg.pro}명 전원 프로경노
+              {ssAllInPro ? `${stats.ssByOrg.pro}명 전원 프로경노` : `프로경노 ${stats.ssByOrg.pro}명`}
             </div>
             <div className="mt-0.5 text-[11px] text-muted-foreground">
               {ssAllInPro ? "최상위 등급 독점" : `프로 ${stats.ssByOrg.pro} / 한경 ${stats.ssByOrg.kor} / 회색 ${stats.ssByOrg.gray}`}
@@ -274,6 +276,10 @@ function StatsSection({ stats }: { stats: UnionStats }) {
               </span>
             </div>
           )}
+          <p className="mt-3 text-xs text-muted-foreground">
+            등급은 kcycle 선수조회 {stats.gradeYear}년 자료 기준. &ldquo;한경노&rdquo;는 프로경노·회색지대로 확인되지 않은
+            선수 전체라 다른 노조·미가입 선수도 섞여 있습니다.
+          </p>
         </CardContent>
       </Card>
     </section>
@@ -281,7 +287,21 @@ function StatsSection({ stats }: { stats: UnionStats }) {
 }
 
 export default function RacerSearchPage() {
-  const [query, setQuery] = useState("");
+  return (
+    <Suspense fallback={<div className="p-8 text-muted-foreground">로딩 중...</div>}>
+      <RacerSearchWithParams />
+    </Suspense>
+  );
+}
+
+// 훈련지 화면 등에서 ?q=이름 으로 들어오면 그 이름으로 바로 검색한다
+function RacerSearchWithParams() {
+  const q = useSearchParams().get("q") ?? "";
+  return <RacerSearchContent key={q} initialQuery={q} />;
+}
+
+function RacerSearchContent({ initialQuery }: { initialQuery: string }) {
+  const [query, setQuery] = useState(initialQuery);
   const [years, setYears] = useState<number[]>([]);
   const [selectedYear, setSelectedYear] = useState("all");
   const [results, setResults] = useState<RacerResult[]>([]);

@@ -86,7 +86,7 @@ export default function PrizeStatsPage() {
         <p className="text-xs text-muted-foreground mt-0.5">2015~2025년 광명경기장 기준 | 협약서 수집 완료: 2024~2025년</p>
       </div>
       <div className="rounded-lg border border-yellow-300 bg-yellow-50 px-4 py-3 text-sm text-yellow-800">
-        <strong>안내:</strong> 성적상금은 2025년만 계산 완료. 2015~2024년은 협약서 수집 후 업데이트 예정.
+        <strong>안내:</strong> 성적상금은 2024~2025년만 계산돼 있습니다. 2015~2023년은 협약서 수집 후 업데이트 예정이며, 그 해의 합계에는 성적상금이 빠져 있습니다.
       </div>
 
       <Tabs defaultValue="yearly" className="space-y-4">
@@ -114,7 +114,7 @@ export default function PrizeStatsPage() {
         <p>출전상금: 1일당 300,000원 × 출전일수 (2015~2025년 동결)</p>
         <p>안전상금: 1일당 60,000원(~2020) / 80,000원(2021~) × 낙차없이 완주한 일수</p>
         <p>출전준비금: 회차당 100,000원 × 출전 선수-회차 조합 수</p>
-        <p>성적상금: 등급·착순·일차별 기준 (2025년 협약서 기반)</p>
+        <p>성적상금: 등급·착순·일차별 기준 (2024~2025년 협약서 기반)</p>
         <p>유도상금·대기상금·기타상금·후보상금·소급분은 현재 0원 처리 (추후 조사 후 반영 예정)</p>
         <p className="pt-1 border-t border-muted">본 통계는 kcycle.or.kr 데이터 기반으로 실제 지급액과 차이가 있을 수 있음</p>
       </div>
@@ -212,7 +212,9 @@ function Tab1Yearly({ data }: { data: ApiData }) {
               <TableBody>
                 {data.yearly.map((row, i) => {
                   const prev = data.yearly[i - 1];
-                  const diff = prev ? row.total_prize - prev.total_prize : null;
+                  // 성적상금이 한쪽 해에만 들어 있으면 합계끼리 비교할 수 없다
+                  const comparable = prev && prev.has_performance_data === row.has_performance_data;
+                  const diff = comparable ? row.total_prize - prev.total_prize : null;
                   return (
                     <TableRow key={row.year} className={COVID.has(row.year) ? "bg-orange-50" : ""}>
                       <TableCell className="font-medium">{row.year}{COVID.has(row.year) && <span className="text-[10px] text-orange-500 ml-0.5">*</span>}</TableCell>
@@ -699,7 +701,7 @@ function Tab4Safety({ data }: { data: ApiData }) {
       <Card>
         <CardContent className="pt-6">
           <div className="rounded-lg bg-blue-50 border border-blue-200 px-4 py-3 text-sm text-blue-800 space-y-1">
-            <p>2023년부터 낙차율이 증가하는 추세입니다.</p>
+            <p>낙차율은 2023년 0.75%, 2024년 0.82%로 올랐다가 2025년 0.63%로 내려갔습니다.</p>
             <p>낙차율이 높아질수록 선수가 받는 안전상금이 줄어들어 실질 수입이 감소합니다.</p>
           </div>
         </CardContent>

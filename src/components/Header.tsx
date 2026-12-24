@@ -14,8 +14,7 @@ interface NavItem {
 
 const navItems: NavItem[] = [
   { label: "홈", href: "/" },
-  { label: "경륜 가이드", href: "/guide" },
-  { label: "배당률 분석", href: "/analysis/odds" },
+  { label: "경륜 가이드", href: "/interview/about" },
   {
     label: "경주결과",
     href: "/data/race-results",
@@ -34,12 +33,6 @@ const navItems: NavItem[] = [
       { label: "부산스포원파크", href: "/data/decision-card?venue=부산" },
     ],
   },
-  { label: "선수 검색", href: "/data/racer-search" },
-  { label: "전체선수", href: "/racers" },
-  { label: "⚔️ 진영 대결", href: "/data/union-battle" },
-  { label: "통계", href: "/data/statistics" },
-  { label: "매출 통계", href: "/data/sales-statistics" },
-  { label: "상금통계", href: "/prize-stats" },
   {
     label: "판정기록",
     href: "/violations",
@@ -49,14 +42,44 @@ const navItems: NavItem[] = [
       { label: "부산스포원파크", href: "/violations?venue=부산" },
     ],
   },
-  { label: "선수 인터뷰", href: "/interview" },
-  { label: "륜슐랭", href: "/interview/gyeongshullin" },
-  { label: "커뮤니티", href: "/community" },
-  { label: "대납", href: "/vault" },
-  { label: "문서함", href: "/records" },
-  { label: "노조 분석", href: "/union-stats" },
-  { label: "상황실", href: "/hq" },
-  { label: "출주횟수분석", href: "/analysis/starts-per-racer" },
+  {
+    label: "선수",
+    href: "/racers",
+    children: [
+      { label: "선수 검색", href: "/data/racer-search" },
+      { label: "전체선수", href: "/racers" },
+      { label: "⚔️ 진영 대결", href: "/data/union-battle" },
+    ],
+  },
+  {
+    label: "통계",
+    href: "/data/statistics",
+    children: [
+      { label: "배당률 분석", href: "/analysis/odds" },
+      { label: "출주 통계", href: "/data/statistics" },
+      { label: "출주횟수분석", href: "/analysis/starts-per-racer" },
+      { label: "매출 통계", href: "/data/sales-statistics" },
+      { label: "상금통계", href: "/prize-stats" },
+    ],
+  },
+  {
+    label: "인터뷰",
+    href: "/interview",
+    children: [
+      { label: "선수 인터뷰", href: "/interview" },
+      { label: "륜슐랭", href: "/interview/gyeongshullin" },
+    ],
+  },
+  {
+    label: "조합",
+    href: "/records",
+    children: [
+      { label: "대납", href: "/vault" },
+      { label: "문서함", href: "/records" },
+      { label: "노조 분석", href: "/union-stats" },
+      { label: "상황실", href: "/hq" },
+    ],
+  },
 ];
 
 function DesktopDropdown({ item }: { item: NavItem }) {
@@ -75,7 +98,7 @@ function DesktopDropdown({ item }: { item: NavItem }) {
     <div ref={ref} className="relative">
       <button
         onClick={() => setOpen(!open)}
-        className="flex items-center gap-0.5 px-3 py-2 text-sm font-medium text-foreground/80 hover:text-brand transition-colors rounded-md hover:bg-muted"
+        className="flex items-center gap-0.5 whitespace-nowrap px-3 py-2 text-sm font-medium text-foreground/80 hover:text-brand transition-colors rounded-md hover:bg-muted"
       >
         {item.label}
         <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`} />
@@ -128,7 +151,7 @@ export default function Header() {
         </Link>
 
         {/* Desktop Navigation */}
-        <nav className="hidden lg:flex items-center gap-1">
+        <nav className="hidden xl:flex items-center gap-1">
           {navItems.map((item) =>
             item.children ? (
               <DesktopDropdown key={item.label} item={item} />
@@ -136,7 +159,7 @@ export default function Header() {
               <Link
                 key={item.href}
                 href={item.href}
-                className="px-3 py-2 text-sm font-medium text-foreground/80 hover:text-brand transition-colors rounded-md hover:bg-muted"
+                className="whitespace-nowrap px-3 py-2 text-sm font-medium text-foreground/80 hover:text-brand transition-colors rounded-md hover:bg-muted"
               >
                 {item.label}
               </Link>
@@ -145,17 +168,25 @@ export default function Header() {
         </nav>
 
         {/* Desktop Right Actions */}
-        <div className="hidden lg:flex items-center gap-2">
-          <Button variant="ghost" size="icon">
+        <div className="hidden xl:flex items-center gap-2">
+          <Link
+            href="/data/racer-search"
+            aria-label="선수 검색"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-md hover:bg-muted transition-colors"
+          >
             <Search className="h-4 w-4" />
-          </Button>
+          </Link>
         </div>
 
         {/* Mobile Menu Button */}
-        <div className="flex lg:hidden items-center gap-2">
-          <Button variant="ghost" size="icon">
+        <div className="flex xl:hidden items-center gap-2">
+          <Link
+            href="/data/racer-search"
+            aria-label="선수 검색"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-md hover:bg-muted transition-colors"
+          >
             <Search className="h-4 w-4" />
-          </Button>
+          </Link>
           <Button
             variant="ghost"
             size="icon"
@@ -169,7 +200,7 @@ export default function Header() {
       {/* Mobile Navigation — 헤더가 sticky라 메뉴가 화면보다 길어지면
           아래 항목을 탭할 수 없어 컨테이너에 자체 스크롤을 준다 */}
       {isMenuOpen && (
-        <div className="lg:hidden border-t bg-white max-h-[calc(100dvh-6rem)] sm:max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain">
+        <div className="xl:hidden border-t bg-white max-h-[calc(100dvh-6rem)] sm:max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain">
           <nav className="flex flex-col px-4 py-2">
             {navItems.map((item) =>
               item.children ? (

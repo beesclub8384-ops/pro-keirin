@@ -2,8 +2,8 @@ import { getSupabase, fetchAllRows } from "@/lib/supabase";
 
 /** 진행 중인 연도 (연말까지 수치가 계속 변한다) */
 export const IN_PROGRESS_YEAR = 2026;
-/** 진행 중 연도의 집계 기준일 */
-export const IN_PROGRESS_AS_OF = "2026년 8월 2일";
+/** 진행 중 연도의 집계 기준일 — racer_yearly_starts 를 다시 수집하면 함께 고칠 것 */
+export const IN_PROGRESS_AS_OF = "2026년 10월 25일";
 /** 코로나로 정상 운영되지 않은 연도 */
 export const COVID_YEARS = [2020, 2021];
 /** 경주 1개당 출전 인원 */

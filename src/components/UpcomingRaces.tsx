@@ -8,10 +8,11 @@ import Link from "next/link";
 
 interface UpcomingRace {
   year: number;
-  round: number;
+  round: string;
   day: number;
   date: string;
   label: string | null;
+  hasCard: boolean;
 }
 
 const DAYS = ["일", "월", "화", "수", "목", "금", "토"];
@@ -97,19 +98,14 @@ export default function UpcomingRaces() {
             const name = race.label
               ? `${race.label} ${race.day}일차`
               : `${race.round}회차 ${race.day}일차`;
-            return (
-              <Link
-                key={`${race.round}-${race.day}`}
-                href={`/data/decision-card?year=${race.year}&round=${race.round}&day=${race.day}`}
-                className="min-w-[260px] flex-shrink-0"
-              >
-                <Card className="cursor-pointer hover:shadow-lg transition-shadow h-full">
+            const card = (
+                <Card className={`h-full ${race.hasCard ? "cursor-pointer hover:shadow-lg transition-shadow" : ""}`}>
                   <CardContent className="p-5">
                     <div className="mb-3 flex items-center justify-between">
                       <Badge className={badge.className}>
                         {badge.grade}
                       </Badge>
-                      <span className="text-xs text-muted-foreground">예정</span>
+                      <span className="text-xs text-muted-foreground">{race.hasCard ? "출주표 보기" : "출주표 준비 전"}</span>
                     </div>
                     <h3 className="mb-3 font-semibold text-foreground">{name}</h3>
                     <div className="space-y-2">
@@ -124,7 +120,19 @@ export default function UpcomingRaces() {
                     </div>
                   </CardContent>
                 </Card>
+            );
+            return race.hasCard ? (
+              <Link
+                key={race.date}
+                href={`/data/decision-card?year=${race.year}&round=${race.round}&day=${race.day}`}
+                className="min-w-[260px] flex-shrink-0"
+              >
+                {card}
               </Link>
+            ) : (
+              <div key={race.date} className="min-w-[260px] flex-shrink-0">
+                {card}
+              </div>
             );
           })}
         </div>

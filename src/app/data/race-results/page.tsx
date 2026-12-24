@@ -85,9 +85,16 @@ interface RoundMeta {
 export default function RaceResultsPage() {
   return (
     <Suspense fallback={<div className="p-8 text-muted-foreground">로딩 중...</div>}>
-      <RaceResultsContent />
+      <RaceResultsKeyed />
     </Suspense>
   );
+}
+
+// 달력·메뉴에서 다른 날짜로 이동하면 주소만 바뀌고 화면은 그대로였다 → 날짜가 바뀌면 새로 연다.
+// venue 는 아래에서 주소와 서로 맞추므로 key 에 넣지 않는다 (넣으면 경륜장을 고를 때마다 초기화된다)
+function RaceResultsKeyed() {
+  const sp = useSearchParams();
+  return <RaceResultsContent key={`${sp.get("year")}|${sp.get("round")}|${sp.get("day")}|${sp.get("t")}`} />;
 }
 
 function RaceResultsContent() {
@@ -115,6 +122,13 @@ function RaceResultsContent() {
   const [selectedDay, setSelectedDay] = useState<string>(initialDay);
   const [races, setRaces] = useState<Race[]>([]);
   const [loading, setLoading] = useState(false);
+
+  // 상단 메뉴로 경륜장을 바꾼 경우: 주소의 venue 가 바뀌면 선택값도 맞춘다
+  const [prevUrlVenue, setPrevUrlVenue] = useState(initialVenue);
+  if (prevUrlVenue !== initialVenue) {
+    setPrevUrlVenue(initialVenue);
+    if (venue !== initialVenue) setVenue(initialVenue);
+  }
 
   // Load years (드롭다운 채우기용 — URL 로 선택값이 이미 있으면 덮어쓰지 않음)
   useEffect(() => {

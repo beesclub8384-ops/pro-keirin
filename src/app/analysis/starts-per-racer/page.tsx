@@ -55,7 +55,7 @@ const NOTES: { title: string; body: string }[] = [
   },
   {
     title: "출주횟수와 경주 수의 차이",
-    body: "출주횟수는 배정받은 '회차' 수이지 경주 수가 아니다. 한 회차는 통상 3일(3경주)이다. 일부 특별경륜은 4일로 진행되나, 17년간 회차당 평균 일수는 2.99~3.07일로 변동이 3% 이내다.",
+    body: "출주횟수는 배정받은 '회차' 수이지 경주 수가 아니다. 한 회차는 통상 3일(3경주)이다. 일부 특별경륜은 4일로 진행되나, 회차당 평균 일수는 2.98~3.09일로 거의 일정하다(코로나로 축소된 2020년만 2.61일).",
   },
 ];
 
@@ -224,18 +224,18 @@ export default async function StartsPerRacerPage() {
               <div>
                 <p className="font-medium">공식 문서와 대조</p>
                 <p className="mt-1 leading-relaxed text-muted-foreground">
-                  2026년도 하반기 등급심사 자료(575명 전원 명부)와 대조한 결과 오차 0명이었다.
+                  2026년도 하반기 등급심사 자료(575명 전원 명부)와 2026년 8월 2일 기준으로 대조한 결과 오차 0명이었다.
                 </p>
                 <p className="mt-2 leading-relaxed text-muted-foreground">
                   문서 575명 − 미출전 20명 − 2025년 기록 2명 + 하반기 복귀 5명 = 558명
                   <br />
-                  집계 결과 = 558명
+                  당시 집계 결과 = 558명 (이후 출전 선수가 늘어 위 표의 값은 더 크다)
                 </p>
               </div>
               <div>
                 <p className="font-medium">개별 선수 대조</p>
                 <p className="mt-1 leading-relaxed text-muted-foreground">
-                  강동국(19990041) 2026년 = 11회 / 34일, 2023년 = 19회 / 60일. kcycle 화면 표기와
+                  강동국(19990041) 2026년(8월 2일 기준) = 11회 / 34일, 2023년 = 19회 / 60일. kcycle 화면 표기와
                   일치.
                 </p>
               </div>

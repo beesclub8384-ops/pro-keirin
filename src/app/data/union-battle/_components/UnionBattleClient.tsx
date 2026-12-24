@@ -125,7 +125,7 @@ function UnionBattleView({ data }: { data: UnionBattleData }) {
         <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
           <span className="flex items-center gap-1 rounded-full bg-white/70 px-2.5 py-1">
             <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ backgroundColor: PRO_COLOR }} />
-            프로연합 = PKRU + 한국노조(파란세모)
+            프로연합 = PKRU + 그 밖의 선수(파란세모)
           </span>
           <span className="flex items-center gap-1 rounded-full bg-white/70 px-2.5 py-1">
             <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ backgroundColor: LABOR_COLOR }} />
@@ -333,7 +333,7 @@ function UnionBattleView({ data }: { data: UnionBattleData }) {
               <li>· <b>분석 기간</b>: 2023~2025 (2022 제외 — 노조 확립 후 기간만)</li>
               <li>· <b>대립 경주 정의</b>: 양 진영 최소 2명씩 출전한 경주(B 기준). 대상은 일반·준결승.</li>
               <li>· <b>결승</b>: 성적순 편성이라 대립분석에서 제외하고, 진출률·성적 배분만 집계.</li>
-              <li>· <b>진영 분류</b>: 프로연합 = PKRU(2노조) + 한국경륜노조(1노조·파란세모) / 노동자연합 = 그 외 전체. 선수명(공백 정규화) 기준 최신 union_type.</li>
+              <li>· <b>진영 분류</b>: 프로연합 = PKRU(2노조) + 파란세모(기타, 1·2노조 외) / 노동자연합 = 그 외 전체. 선수명(공백 정규화) 기준 최신 union_type.</li>
               <li>· <b>맞대결 승률</b>: 혼합 경주의 (프로×노동) 모든 쌍대결에서 착순 빠른 쪽 승. 동착 제외.</li>
               <li>· <b>정상 착순</b>: 낙차·실격·기권 제외(rank 있는 기록만).</li>
               <li>· <b>데이터 소스</b>: kcycle(광명)·lepopark(창원)·spo1(부산) 경주결과 + PKRU 명단 기반 분류. 등급/결승은 races.grade·grade_raw(SSOT).</li>

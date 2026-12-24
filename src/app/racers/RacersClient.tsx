@@ -100,10 +100,11 @@ function statusBorderClass(s: ActivityStatus): string {
 interface Props {
   racers: RacerWithAvailability[];
   asOfDate: string | null;
+  gradeYear: number | null;
   dupNames: string[];
 }
 
-export default function RacersClient({ racers, asOfDate, dupNames }: Props) {
+export default function RacersClient({ racers, asOfDate, gradeYear, dupNames }: Props) {
   const [query, setQuery] = useState("");
   const [gradeFilter, setGradeFilter] = useState<GradeFilter>("전체");
   const [cohortFilter, setCohortFilter] = useState<string>("전체");
@@ -181,6 +182,9 @@ export default function RacersClient({ racers, asOfDate, dupNames }: Props) {
             {dupNames.length > 0 ? ` · 동명이인 ${dupNames.length}명 합산` : ""}
           </p>
         )}
+        <p className="mt-0.5 text-xs text-white/90" style={OUTSIDE_TEXT_STYLE}>
+          {gradeYear ? `등급: kcycle 선수조회 ${gradeYear}년 자료` : "등급 자료를 불러오지 못했습니다"}
+        </p>
       </div>
 
       {/* 가용율 통계 (3개 카드) */}
@@ -329,7 +333,7 @@ export default function RacersClient({ racers, asOfDate, dupNames }: Props) {
                           )}
                           {status === "inactive" && (
                             <span>
-                              🔴 {r.lastRaceDate ? `마지막 출전: ${r.lastRaceDate}` : "출전 기록 없음"}
+                              🔴 {r.lastRaceDate ? `마지막 출전: ${r.lastRaceDate}` : "최근 90일 출전 없음"}
                             </span>
                           )}
                         </div>

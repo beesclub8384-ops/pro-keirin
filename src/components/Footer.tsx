@@ -27,9 +27,8 @@ export default function Footer() {
             <ul className="space-y-2">
               {[
                 { label: "경주 분석", href: "/analysis/odds" },
-                { label: "선수 데이터", href: "/players" },
-                { label: "경륜 가이드", href: "/guide" },
-                { label: "커뮤니티", href: "/community" },
+                { label: "선수 데이터", href: "/racers" },
+                { label: "경륜 가이드", href: "/interview/about" },
               ].map((link) => (
                 <li key={link.href}>
                   <Link
@@ -80,10 +79,6 @@ export default function Footer() {
         {/* Bottom Bar */}
         <div className="mt-10 border-t border-gray-800 pt-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-gray-500">
           <p>&copy; 2026 7randoms. All rights reserved.</p>
-          <div className="flex gap-4">
-            <Link href="/privacy" className="hover:text-gray-300">개인정보처리방침</Link>
-            <Link href="/terms" className="hover:text-gray-300">이용약관</Link>
-          </div>
         </div>
       </div>
     </footer>
