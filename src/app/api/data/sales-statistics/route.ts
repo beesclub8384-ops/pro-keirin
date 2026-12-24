@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
 
+// DB 가 서울(ap-northeast-2)에 있어 함수도 서울에서 돌린다
+export const preferredRegion = "icn1";
+
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
 
