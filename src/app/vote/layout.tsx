@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { VOTE_CLOSED } from "@/lib/vote-status";
 
 // 투표 전용 레이아웃.
 // - 기본 사이트 네비게이션/헤더/푸터는 LayoutShell 에서 /vote 경로를 제외하여 제거됨
@@ -22,6 +23,15 @@ export default function VoteLayout({
 }: {
   children: React.ReactNode;
 }) {
+  if (VOTE_CLOSED) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 p-4">
+        <div className="w-full max-w-md rounded-2xl bg-white p-8 text-center shadow-lg">
+          <h1 className="text-xl font-bold text-slate-900">투표가 마감되었습니다</h1>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="min-h-screen bg-slate-50">
       {children}

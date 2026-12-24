@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase";
 import { VOTE_ITEM_IDS, VOTE_TOTAL } from "@/lib/vote-config";
+import { VOTE_CLOSED } from "@/lib/vote-status";
 
 export const dynamic = "force-dynamic";
 
@@ -50,6 +51,10 @@ function validate(body: Record<string, unknown>): string | null {
 }
 
 export async function POST(req: NextRequest) {
+  if (VOTE_CLOSED) {
+    return NextResponse.json({ error: "투표가 마감되었습니다." }, { status: 410 });
+  }
+
   let body: Record<string, unknown>;
   try {
     body = await req.json();
