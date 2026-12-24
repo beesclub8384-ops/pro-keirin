@@ -566,6 +566,8 @@ async function seedToSupabase(races: RaceDetail[]): Promise<void> {
       if (v.judgment !== "실격" && v.judgment !== "경고" && v.judgment !== "주의") continue;
       violationRows.push({
         race_id: raceId,
+        // 이 스크립트는 광명(kcycle)만 수집한다. 판정 API·RPC 가 venue 로 거르므로 비우면 집계에서 빠진다
+        venue: "광명",
         back_no: v.backNo,
         name: v.name,
         violation_time: v.timing || "",

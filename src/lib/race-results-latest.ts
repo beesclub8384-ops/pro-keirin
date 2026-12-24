@@ -268,6 +268,7 @@ async function seedRaceDetails(
     round: r.round,
     day: r.day,
     race_no: r.raceNo,
+    venue: "광명",
     date: r.date,
     env_time: r.environment.time || null,
     env_weather: r.environment.weather || null,
@@ -282,7 +283,7 @@ async function seedRaceDetails(
 
   const { error: raceErr } = await supabase
     .from("races")
-    .upsert(raceRows, { onConflict: "year,round,day,race_no" });
+    .upsert(raceRows, { onConflict: "year,round,day,race_no,venue" });
   if (raceErr) throw new Error(`races upsert failed: ${raceErr.message}`);
 
   // 2. race ID 조회
@@ -293,6 +294,7 @@ async function seedRaceDetails(
   const { data: insertedRaces, error: fetchErr } = await supabase
     .from("races")
     .select("id, race_no")
+    .eq("venue", "광명")
     .eq("year", year)
     .eq("round", round)
     .eq("day", day);

@@ -157,6 +157,7 @@ async function main() {
   console.log(`  총 ${total}건 / ${totalPages}페이지 (size=${PAGE_SIZE})`);
 
   const all: PenaltyItem[] = [...first.content];
+  let pageFailed = false;
   for (let p = 1; p < totalPages; p++) {
     await delay(DELAY_MS);
     try {
@@ -165,6 +166,7 @@ async function main() {
       console.log(`  page ${p + 1}/${totalPages}: 누적 ${all.length}건`);
     } catch (err) {
       console.error(`  ERROR page ${p}:`, err instanceof Error ? err.message : String(err));
+      pageFailed = true;
     }
   }
 
@@ -181,6 +183,7 @@ async function main() {
   console.log(`  매핑: ${rows.length}건 (스킵 ${skipped}건: no/race_year 누락)`);
 
   let saved = 0;
+  let failed = false;
   for (let i = 0; i < rows.length; i += BATCH) {
     const batch = rows.slice(i, i + BATCH);
     const { error } = await supabase
@@ -193,6 +196,7 @@ async function main() {
       );
     if (error) {
       console.error(`  upsert 에러 (batch ${i}):`, error.message);
+      failed = true;
     } else {
       saved += batch.length;
     }
@@ -204,6 +208,10 @@ async function main() {
     .select("*", { count: "exact", head: true })
     .eq("source", SOURCE);
   console.log(`  DB 재조회 (source=lepopark): ${count}건`);
+  if (failed || pageFailed) {
+    console.error("=== 일부 페이지 수집 또는 저장 실패 ===");
+    process.exit(1);
+  }
   console.log("=== 완료 ===");
 }
 

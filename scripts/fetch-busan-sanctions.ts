@@ -8,7 +8,7 @@
 // 설계:
 //   - GET /racer/racerSanction.do?pageIndex={1-base} → SSR HTML, 10건/페이지
 //   - 1페이지 최상단 번호 = 누적 총건수 → totalPages = ceil(maxNo/10)
-//   - spo1 인증서 체인 문제 → NODE_TLS_REJECT_UNAUTHORIZED=0
+//   - spo1 인증서 체인 문제 → scripts/lib/spo1-fetch.ts 로 이 사이트 요청에만 예외 적용
 //   - judge_sanctions 에 venue='부산' upsert
 //   - onConflict: source,dedup_key (dedup_key = no|race_year)
 //     (2026-05-19 마이그레이션으로 venue 포함 — 없으면 광명/(no,race_year) 충돌)
@@ -17,7 +17,7 @@
 // 제재사유 마커: ○해당경주: 26년 제1회차 2일 5경주 / ○시행규정: ... / ○제재사유: ...
 // ============================================================
 
-process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
+import { spo1Fetch } from "./lib/spo1-fetch";
 
 import { config } from "dotenv";
 config({ path: ".env.local" });
@@ -123,8 +123,10 @@ function parseRaceInfo(s: string): {
   race_no: number | null;
 } {
   const y = s.match(/(\d{2})\s*년/);
-  const r = s.match(/제\s*(\d+)\s*회?\s*차/) || s.match(/제\s*(\d+)\s*회/);
-  const d = s.match(/(\d+)\s*일/);
+  // "제37회차" / "제18차" / "부산40회차" / "23년 46회" 모두 처리
+  const r = s.match(/제\s*(\d+)\s*회?\s*차/) || s.match(/(\d+)\s*회/);
+  // "11월 14일 부산40회차 2일째" 에서 날짜(14일)를 일차로 읽지 않도록 "월 일" 을 먼저 지운다
+  const d = s.replace(/\d+\s*월\s*\d+\s*일/g, " ").match(/(\d+)\s*일/);
   const rn = s.match(/(\d+)\s*경주/);
   return {
     race_year: y ? 2000 + parseInt(y[1], 10) : null,
@@ -206,7 +208,7 @@ function parsePage(html: string): { rows: SanctionRow[]; topNo: number } {
 }
 
 async function fetchPage(pageIndex: number): Promise<string> {
-  const res = await fetch(`${BASE}?pageIndex=${pageIndex}`, {
+  const res = await spo1Fetch(`${BASE}?pageIndex=${pageIndex}`, {
     headers: { "User-Agent": UA, Accept: "text/html" },
   });
   if (!res.ok) throw new Error(`HTTP ${res.status} (pageIndex=${pageIndex})`);
@@ -226,6 +228,7 @@ async function main() {
   console.log(`  최상단 번호=${first.topNo} → ${totalPages}페이지 추정`);
 
   const all: SanctionRow[] = [...first.rows];
+  let pageFailed = false;
   for (let p = 2; p <= totalPages; p++) {
     await delay(DELAY_MS);
     try {
@@ -238,6 +241,7 @@ async function main() {
       console.log(`  page ${p}/${totalPages}: 누적 ${all.length}건`);
     } catch (err) {
       console.error(`  ERROR page ${p}:`, err instanceof Error ? err.message : String(err));
+      pageFailed = true;
     }
   }
 
@@ -247,6 +251,7 @@ async function main() {
   console.log(`  매핑: ${rows.length}건 (스킵 ${skipped}건: race_year 파싱 실패)`);
 
   let saved = 0;
+  let failed = false;
   for (let i = 0; i < rows.length; i += BATCH) {
     const batch = rows.slice(i, i + BATCH);
     const { error } = await supabase
@@ -259,6 +264,7 @@ async function main() {
       );
     if (error) {
       console.error(`  upsert 에러 (batch ${i}):`, error.message);
+      failed = true;
     } else {
       saved += batch.length;
     }
@@ -270,6 +276,10 @@ async function main() {
     .select("*", { count: "exact", head: true })
     .eq("source", SOURCE);
   console.log(`  DB 재조회 (source=spo1): ${count}건`);
+  if (failed || pageFailed) {
+    console.error("=== 일부 페이지 수집 또는 저장 실패 ===");
+    process.exit(1);
+  }
   console.log("=== 완료 ===");
 }
 

@@ -17,7 +17,7 @@
 //   - 선수 테이블: <table class="race_t02"> 13컬럼
 //     (번호 셀 + <a href="/racer/racerPopup.do?RACEID={id}">{name}</a>)
 //   - venue='부산', CYCLECD=003
-//   - spo1 SSL 인증서 문제 → NODE_TLS_REJECT_UNAUTHORIZED=0 (rejectUnauthorized:false)
+//   - spo1 SSL 인증서 문제 → scripts/lib/spo1-fetch.ts 로 이 사이트 요청에만 예외 적용
 //
 // 창원과 동일:
 //   - races upsert onConflict year,round,day,race_no,venue (venue 없으면 광명 행 덮어씀)
@@ -28,8 +28,7 @@
 //   - 요청일 검증: 페이지 헤더 날짜와 요청 RACEDATE 불일치 시 저장 안 함
 // ============================================================
 
-// spo1.or.kr 인증서 체인 문제 대응 (rejectUnauthorized:false 와 동등 — fetch 호출 전에 설정)
-process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
+import { spo1Fetch } from "./lib/spo1-fetch";
 
 import { config } from "dotenv";
 config({ path: ".env.local" });
@@ -155,7 +154,7 @@ interface BusanRace {
 
 // ---------- API: 해당 월 경주일 목록 ----------
 async function fetchMonthDates(yyyymm: string): Promise<string[]> {
-  const res = await fetch("https://www.spo1.or.kr/race/raceDateAjax.do", {
+  const res = await spo1Fetch("https://www.spo1.or.kr/race/raceDateAjax.do", {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",
@@ -385,7 +384,7 @@ function parseReasonPage(html: string, ref: ReasonRef): Violation[] {
 
 async function fetchReasonPage(query: string): Promise<string> {
   const url = `https://www.spo1.or.kr/race/raceReason.do?${query}`;
-  const res = await fetch(url, { headers: { "User-Agent": UA } });
+  const res = await spo1Fetch(url, { headers: { "User-Agent": UA } });
   if (!res.ok) throw new Error(`raceReason HTTP ${res.status}`);
   return res.text();
 }
@@ -478,7 +477,7 @@ function parseResultPage(html: string, ymd: string): BusanRace[] {
 async function fetchResultPage(ymd: string): Promise<string> {
   const year = ymd.slice(0, 4);
   const url = `https://www.spo1.or.kr/race/raceResult.do?RACEYY=${year}&RACEDATE=${ymd}&gubun=Y`;
-  const res = await fetch(url, { headers: { "User-Agent": UA } });
+  const res = await spo1Fetch(url, { headers: { "User-Agent": UA } });
   if (!res.ok) throw new Error(`raceResult HTTP ${res.status} (${ymd})`);
   return res.text();
 }

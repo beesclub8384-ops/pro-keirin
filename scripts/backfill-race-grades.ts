@@ -20,6 +20,7 @@ import { config } from "dotenv";
 config({ path: ".env.local" });
 
 import { createClient } from "@supabase/supabase-js";
+import { spo1Fetch } from "./lib/spo1-fetch";
 import { normalizeGrade } from "../src/lib/grade-normalizer";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -63,7 +64,10 @@ async function fetchRetry(url: string, tries = 3): Promise<string> {
   let lastErr: unknown;
   for (let t = 0; t < tries; t++) {
     try {
-      const res = await fetch(url, { headers: { "User-Agent": UA } });
+      // 부산(spo1) 만 인증서 예외가 필요하다 — 프로세스 전체 검증은 끄지 않는다
+      const res = url.startsWith("https://www.spo1.or.kr/")
+        ? await spo1Fetch(url, { headers: { "User-Agent": UA } })
+        : await fetch(url, { headers: { "User-Agent": UA } });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return await res.text();
     } catch (e) {
@@ -107,7 +111,6 @@ interface VenueCfg {
   venue: string;
   url: (ymd: string) => string;
   parse: (html: string, ymd: string) => Map<number, string>;
-  tls0?: boolean;
 }
 const CONFIG: Record<string, VenueCfg> = {
   changwon: {
@@ -119,7 +122,6 @@ const CONFIG: Record<string, VenueCfg> = {
     venue: "부산",
     url: (ymd) => `https://www.spo1.or.kr/race/raceResult.do?RACEYY=${ymd.slice(0, 4)}&RACEDATE=${ymd}&gubun=Y`,
     parse: (html, ymd) => parseBusanGrades(html, ymd),
-    tls0: true,
   },
 };
 
@@ -165,7 +167,6 @@ async function main() {
     process.exit(1);
   }
   const cfg = CONFIG[venueArg];
-  if (cfg.tls0) process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
 
   const year = yearArg ? parseInt(yearArg, 10) : undefined;
   console.log(
