@@ -1,4 +1,5 @@
-// 상황실용 공지 수집: 부산(spo1)·창원(lepopark) 누리집의 공지 목록 첫 화면
+// 상황실용 공지 수집: 창원(lepopark) 누리집의 공지 목록 첫 화면
+// 부산(spo1) 공지는 누리집의 robots.txt 가 자동 읽기를 금지해 2026-12-26 에 멈췄다(태양 결정). 다시 넣지 말 것
 // 제목·날짜·주소만 읽어 hq_notices 에 넣고, 읽었는지 여부를 hq_notice_checks 에 남긴다.
 //
 //   npx tsx scripts/fetch-hq-notices.ts            수집 + 저장
@@ -12,21 +13,16 @@ config({ path: ".env.local" });
 
 import { createClient } from "@supabase/supabase-js";
 import { parseNoticeList } from "./lib/notice-list";
-import { spo1Fetch } from "./lib/spo1-fetch";
 
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
 const BOARDS = [
-  { org: "부산", board: "경륜공지", url: "https://www.spo1.or.kr/bbs/list.do?cmd=list&CT_ID=NOTICE&NOGUBUN=C" },
-  { org: "부산", board: "공지사항", url: "https://www.spo1.or.kr/bbs/list.do?cmd=list&CT_ID=NOTICE&NOGUBUN=S" },
   { org: "창원", board: "경주공지", url: "https://www.lepopark.or.kr/post/notice/" },
   { org: "창원", board: "레포츠파크공지", url: "https://www.lepopark.or.kr/post/noticesp/" },
 ];
 
 async function getHtml(url: string): Promise<string> {
   const headers = { "User-Agent": UA, Accept: "text/html" };
-  const res = url.startsWith("https://www.spo1.or.kr/")
-    ? await spo1Fetch(url, { headers })
-    : await fetch(url, { headers, signal: AbortSignal.timeout(60_000) });
+  const res = await fetch(url, { headers, signal: AbortSignal.timeout(60_000) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.text();
 }

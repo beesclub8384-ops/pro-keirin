@@ -1,8 +1,8 @@
-name: HQ Notices (상황실 부산·창원 공지)
+name: HQ Notices (상황실 창원 공지·공공자료)
 
-# 부산(spo1)·창원(lepopark) 공지 목록 첫 화면을 하루 한 번 읽는다.
+# 창원(lepopark) 공지 목록 첫 화면과 공공자료를 하루 한 번 읽는다.
 # KST 21:17 = UTC 12:17. GitHub 예약은 몇 시간씩 밀리므로 전날 밤에 걸어 다음 날 아침 7시 확인에 맞춘다.
-# 부산 누리집은 해외 접속을 막을 수 있어 국내 PC(self-hosted)에서 돌린다.
+# 창원레포츠파크와 부산시설공단은 해외 업체 서버에서 연결이 안 되어 국내 PC(self-hosted)에서 돌린다.
 on:
   schedule:
     - cron: '17 12 * * *'
@@ -46,7 +46,7 @@ jobs:
         # package-lock.json이 지난 설치 때와 같으면 건너뛰고, 바뀌었을 때만 npm ci
         run: fc /b package-lock.json node_modules\.ci-lock >nul 2>&1 || (npm ci && copy /y package-lock.json node_modules\.ci-lock)
 
-      - name: Fetch notices (부산·창원)
+      - name: Fetch notices (창원)
         if: ${{ !inputs.docs_args }}
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
