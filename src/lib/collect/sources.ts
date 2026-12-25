@@ -355,16 +355,6 @@ const council = (key: string, word: string): Source => ({
   },
 });
 
-/** 정보공개포털: robots 가 허용한 첫 화면만 보고, 공문 검색이 다시 열렸는지만 확인한다 */
-export function parsePortal(html: string): Page {
-  if (!html.includes("정보공개")) throw new Error("첫 화면을 알아볼 수 없습니다");
-  const closed = html.includes("service_inspection");
-  const today = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
-  return { dropped: 0, docs: [closed
-    ? { ext_id: "closed", kind: "공지", title: "정보공개포털 공문 검색이 점검으로 닫혀 있음", posted_on: "2026-11-12", url: "https://www.open.go.kr/" }
-    : { ext_id: "reopened", kind: "공지", title: "정보공개포털 공문 검색이 다시 열린 것으로 보임", posted_on: today, url: "https://www.open.go.kr/" }] };
-}
-
 export const SOURCES: Source[] = [
   alio("21026", "단체협약", "노사", "always"),
   alio("21025", "교섭창구 단일화", "노사", "always"),
@@ -377,7 +367,7 @@ export const SOURCES: Source[] = [
   alio("B1220-P2200", "감사원 지적사항", "감사", "always", "P2200"),
   alio("B1220-P2300", "문체부 지적사항", "감사", "always", "P2300"),
   alio("B1260", "연구용역 보고서", "연구", "other"),
-  g2b("g2b-keirin", "나라장터", "모든 기관의 「경륜」 입찰·계약", "other", "경륜"),
+  g2b("g2b-keirin", "나라장터", "모든 기관의 「경륜」 입찰·계약", "always", "경륜"),
   g2b("g2b-lepo", LEPO, "입찰·계약 (나라장터)", "own", "", "IN0100000104368 B554413"),
   lepo("open", "정보공개 (이사회·감사·수의계약)", "이사회"),
   lepo("cast", "보도자료", "보도자료"),
@@ -403,14 +393,14 @@ export const SOURCES: Source[] = [
   council("cwc-lepo", "레포츠파크"),
   kcycle("press", "경륜경정총괄본부 보도자료", "/company/press", "보도자료"),
   kcycle("notice", "경륜경정총괄본부 공지", "/customerplaza/notice", "공지"),
-  { key: "open-portal", org: "행정안전부", name: "정보공개포털 (공문 검색이 다시 열렸나)", scope: "always", url: "https://www.open.go.kr/",
-    read: async () => parsePortal(await request("https://www.open.go.kr/")) },
 ];
 
 /** 자동으로 읽지 않는 곳. 화면에 '사람이 확인'으로 정직하게 보여 준다 */
 const NO = "누리집이 자동 읽기를 금지해 직접 열어야 합니다";
 const LATER = "자동으로 읽는 방법을 아직 확인하지 못했습니다";
 export const MANUAL: { key: string; org: string; name: string; url: string; note: string }[] = [
+  { key: "open-portal", org: "행정안전부", name: "정보공개포털 공문 검색 (여러 기관의 공문)", url: "https://www.open.go.kr/",
+    note: "2026년 11월 12일부터 점검으로 닫혀 있습니다. 다시 열렸는지는 직접 열어 봐야 압니다" },
   { key: "m-kspo", org: KSPO, name: "공단 누리집 공지·보도자료", url: "https://www.kspo.or.kr/", note: NO },
   { key: "m-bill", org: "국회", name: "의안 (경륜·경정법)", url: "https://likms.assembly.go.kr/bill/", note: NO },
   { key: "m-assembly", org: "국회", name: "회의록 (문화체육관광위원회)", url: "https://record.assembly.go.kr/", note: LATER },

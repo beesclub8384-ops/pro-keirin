@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { judge, mask } from "../src/lib/collect/relevance";
 import { readSource } from "../src/lib/collect/run";
 import {
-  Blocked, MANUAL, SOURCES, parseAlio, parseBiscoBoard, parseBiscoContracts, parseCouncil, parseG2b, parseKcycle, parseLepo, parseMcst,
-  parseNgcc, parsePortal, toDate, type Page, type Source,
+  MANUAL, SOURCES, parseAlio, parseBiscoBoard, parseBiscoContracts, parseCouncil, parseG2b, parseKcycle, parseLepo, parseMcst,
+  parseNgcc, toDate, type Page, type Source,
 } from "../src/lib/collect/sources";
 
 const tests: [string, () => void | Promise<void>][] = [
@@ -55,8 +55,6 @@ const tests: [string, () => void | Promise<void>][] = [
     assert.equal(parseKcycle(`<table><tbody><tr><td>4889</td><td><a onclick="fnMoveDetail(&quot;9806&quot;, 'N')">다</a></td><td>2026.12.23</td><td>팀</td></tr></tbody></table>`, "https://www.kcycle.or.kr/company/press", "보도자료").docs[0].url, "https://www.kcycle.or.kr/company/press/9806");
     const s = parseCouncil(`<div class="msr_list"><ul><li><span class="subject"><b>[임시회의록]</b>제157회 제5차 기획행정위원회(2026.12.02 수요일)</span><span class="keywordsubject"><a href="/cms/v.do?mntsId=9768&amp;x#pos1">경륜특별회계</a></span></li></ul></div>`).docs[0];
     assert.deepEqual([s.ext_id, s.posted_on, s.title], ["9768", "2026-12-02", "회의록: 제157회 제5차 기획행정위원회(2026.12.02 수요일)"]);
-    assert.equal(parsePortal(`정보공개 <a href="/html/service_inspection.html">`).docs[0].ext_id, "closed");
-    assert.throws(() => parsePortal("점검"));
   }],
   ["조용한 실패 막기", async () => {
     const doc = (i: number) => ({ ext_id: String(i), kind: "공지", title: `글 ${i}`, posted_on: "2026-12-01", url: "https://a.kr/" });
@@ -71,7 +69,6 @@ const tests: [string, () => void | Promise<void>][] = [
     const r = await readSource(src((p) => { pages = p; return { docs: [doc(p * 2), doc(p * 2 + 1)], dropped: 0, more: true }; }), "2026-12-01",
       async (ids) => new Set(ids.filter((x) => x === "5")), false);
     assert.deepEqual([pages, r.docs.length, r.gap], [2, 4, false]); // 아는 글이 나올 때까지만 넘긴다
-    void Blocked;
   }],
   ["거르기", () => {
     const yes: [Parameters<typeof judge>[0], string, string?][] = [
@@ -87,7 +84,7 @@ const tests: [string, () => void | Promise<void>][] = [
       ["speech", "회의록: 운영위", "국정 경륜이 있는 분"], ["speech", "회의록: 도시위", "경륜 있는 어르신"], ["speech", "회의록: 복지위", "연륜과 경륜을 바탕으로"],
       ["other", "경주시 관광 활성화 업무협약"], ["other", "경정청구 안내"], ["other", "호텔업 등급결정업무 위탁기관 지정 고시"], ["other", "암표 이제 그만"],
       ["other", "문화예술후원법 시행규칙 입법예고"], ["other", "공단 노조 창립 행사"], ["other", "예산 집행 지침"], ["other", "도박문제예방치유센터 개소"],
-      ["own", "사은행사 당첨자 발표"], ["own", "수영 강습 안내"], ["own", "주차장 이용 안내"], ["own", "판정결과 안내"], ["own", "퀴즈 이벤트"], ["own", "배드민턴장 대관"],
+      ["own", "사은행사 당첨자 발표"], ["own", "수영 강습 안내"], ["own", "주차장 이용 안내"], ["own", "판정결과 안내"], ["own", "퀴즈 이벤트"], ["other", "2026년 사행산업통합감독위원회 공무직 채용 최종합격자 발표"], ["own", "배드민턴장 대관"],
     ];
     for (const [s, t, b] of yes) assert.ok(judge(s, t, b).hit, `놓침: ${t} ${b ?? ""}`);
     const slip = no.filter(([s, t, b]) => judge(s, t, b).hit);
@@ -95,13 +92,14 @@ const tests: [string, () => void | Promise<void>][] = [
   }],
   ["가리기", () => {
     assert.equal(mask("문의 051-888-5477, a.b@c.or.kr"), "문의 (전화 가림), (이메일 가림)");
+    assert.equal(mask("○환경정책과장 홍길동 같은 경우"), "○환경정책과장 ○○ 같은 경우");
     assert.equal(mask("홍길동 위원 질의"), "○○ 위원 질의");
     assert.equal(mask("2026-12-22 공고 제2026-1234호"), "2026-12-22 공고 제2026-1234호");
   }],
   ["자료원 목록", () => {
     const keys = [...SOURCES, ...MANUAL].map((s) => s.key);
     assert.equal(new Set(keys).size, keys.length);
-    const banned = ["likms.assembly.go.kr", "www.kspo.or.kr", "council.gyeongnam.go.kr", "www.spo1.or.kr", "council.busan.go.kr"];
+    const banned = ["likms.assembly.go.kr", "www.kspo.or.kr", "council.gyeongnam.go.kr", "www.spo1.or.kr", "council.busan.go.kr", "www.open.go.kr"];
     for (const s of SOURCES) assert.ok(!banned.includes(new URL(s.url).hostname), `자동 읽기 금지 누리집: ${s.key}`);
   }],
 ];
