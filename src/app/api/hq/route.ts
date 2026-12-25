@@ -306,12 +306,14 @@ async function run(b: Body): Promise<unknown> {
       const org = optText(b, "org", 50);
       const page = Math.max(0, Math.min(1000, Math.trunc(Number(b.page)) || 0));
       let q = sb.from("hq_docs").select("*, src:hq_sources!inner(org)", { count: "exact" });
-      if (view === "관련 자료") q = q.eq("hit", true);
+      const words = (optText(b, "q", 100) ?? "").split(/\s+/).filter(Boolean);
+      // 찾을 말이 있으면 '관련 자료'로 고르지 않은 것까지 모두 찾는다
+      if (view === "관련 자료" && words.length === 0) q = q.eq("hit", true);
       if (view === "알린 것") q = q.in("grade", ["먼저", "아침"]);
       if (org) q = q.eq("src.org", org);
-      for (const w of (optText(b, "q", 100) ?? "").split(/\s+/).filter(Boolean)) {
-        const safe = w.replace(/[%_\\,()"'*:]/g, "");
-        if (safe) q = q.or(`title.ilike.%${safe}%,summary.ilike.%${safe}%`);
+      for (const w of words) {
+        const safe = w.replace(/[%,()"'*:\\]/g, "_"); // _ 는 아무 글자 하나
+        if (/[^_]/.test(safe)) q = q.or(`title.ilike.%${safe}%,summary.ilike.%${safe}%`);
       }
       const { data, error, count } = await q
         .order("posted_on", { ascending: false, nullsFirst: false }).order("id", { ascending: false })
