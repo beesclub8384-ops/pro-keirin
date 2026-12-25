@@ -40,12 +40,16 @@ export function judge(scope: Scope, title: string, summary = ""): { hit: boolean
   return { hit: b.length > 0 || found(t, X).length === 0, words };
 }
 
-/** 저장하기 전에 전화·이메일과 회의록 발언자 이름을 가린다 */
+/** 저장하기 전에 전화·이메일을 가린다 */
 export function mask(s: string): string {
   return s
     .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "(이메일 가림)")
-    .replace(/(?<!\d)0\d{1,2}[-)\s.]\s?\d{3,4}[-\s.]\d{4}(?!\d)/g, "(전화 가림)")
-    // 회의록의 이름: 「홍길동 위원」, 「○과장 홍길동」
+    .replace(/(?<!\d)0\d{1,2}[-)\s.]\s?\d{3,4}[-\s.]\d{4}(?!\d)/g, "(전화 가림)");
+}
+
+/** 회의록 문장의 이름을 가린다: 「홍길동 위원」, 「○과장 홍길동」. 제목에 쓰면 위원회 이름까지 지워지므로 문장에만 쓴다 */
+export function maskNames(s: string): string {
+  return s
     .replace(/[가-힣]{2,4}\s?(부위원장|위원장|위원님|의원님|위원|의원)(?=[\s,.:은는이가께입]|$)/g, "○○ $1")
     .replace(/○([가-힣]{1,14}(?:장|관|사|원|담당|감))\s(?!○)[가-힣]{2,4}(?=[\s,.:]|$)/g, "○$1 ○○");
 }

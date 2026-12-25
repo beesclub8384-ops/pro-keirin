@@ -1,7 +1,7 @@
 // 상황실 「공공자료」 읽기·거르기 시험. 인터넷과 DB 를 쓰지 않는다.
 //   npx tsx scripts/verify-hq-docs.ts
 import assert from "node:assert/strict";
-import { judge, mask } from "../src/lib/collect/relevance";
+import { judge, mask, maskNames } from "../src/lib/collect/relevance";
 import { readSource } from "../src/lib/collect/run";
 import {
   MANUAL, SOURCES, parseAlio, parseBiscoBoard, parseBiscoContracts, parseCouncil, parseG2b, parseKcycle, parseLepo, parseMcst,
@@ -92,10 +92,10 @@ const tests: [string, () => void | Promise<void>][] = [
   }],
   ["가리기", () => {
     assert.equal(mask("문의 051-888-5477, a.b@c.or.kr"), "문의 (전화 가림), (이메일 가림)");
-    assert.equal(mask("○환경정책과장 홍길동 같은 경우"), "○환경정책과장 ○○ 같은 경우");
-    for (const t of ["○홍길동 위원 질의합니다", "홍길동 위원장 개회", "○위원장 홍길동 의석을", "○과장 홍길동"]) assert.ok(!mask(t).includes("홍길동"), t);
-    assert.equal(mask("제5차 기획행정위원회, 사행산업통합감독위원회 전체회의"), "제5차 기획행정위원회, 사행산업통합감독위원회 전체회의");
-    assert.equal(mask("홍길동 위원 질의"), "○○ 위원 질의");
+    assert.equal(maskNames("○환경정책과장 홍길동 같은 경우"), "○환경정책과장 ○○ 같은 경우");
+    for (const t of ["○홍길동 위원 질의합니다", "홍길동 위원장 개회", "○위원장 홍길동 의석을", "○과장 홍길동"]) assert.ok(!maskNames(t).includes("홍길동"), t);
+    assert.equal(mask("사행산업통합감독위원회 위원장 현장방문"), "사행산업통합감독위원회 위원장 현장방문");
+    assert.equal(maskNames("홍길동 위원 질의"), "○○ 위원 질의");
     assert.equal(mask("2026-12-22 공고 제2026-1234호"), "2026-12-22 공고 제2026-1234호");
   }],
   ["자료원 목록", () => {

@@ -1,6 +1,6 @@
 /** 상황실 「공공자료」 수집 실행. Vercel cron(매일 새벽)과 사무실 PC(저녁 보충)가 같이 쓴다. */
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { judge, mask } from "./relevance";
+import { judge, mask, maskNames } from "./relevance";
 import { Blocked, MANUAL, NoRows, SOURCES, type Doc, type Page, type Source } from "./sources";
 
 export type Runner = "vercel" | "pc" | "manual";
@@ -53,7 +53,7 @@ export async function readSource(src: Source, since: string, known: (ids: string
   if (total > 0 && all.size / total < 0.9) throw new Error(`${total}줄 중 ${dropped}줄을 읽지 못했습니다. 화면 모양이 바뀌었을 수 있습니다`);
   const docs = [...all.values()].map((d) => {
     const { hit, words } = judge(src.scope, d.title, d.summary);
-    return { ext_id: d.ext_id, kind: d.kind, posted_on: d.posted_on, url: d.url, title: mask(d.title).slice(0, 500), summary: d.summary ? mask(d.summary).slice(0, 500) : null, hit, words };
+    return { ext_id: d.ext_id, kind: d.kind, posted_on: d.posted_on, url: d.url, title: mask(d.title).slice(0, 500), summary: d.summary ? mask(src.scope === "speech" ? maskNames(d.summary) : d.summary).slice(0, 500) : null, hit, words };
   });
   return { docs, dropped, gap };
 }
