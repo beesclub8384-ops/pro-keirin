@@ -39,10 +39,14 @@ export interface Source {
   url: string;
   scope: Scope;
   maxPages?: number;
+  /** 서울 서버에서는 연결이 안 되어 사무실 PC 만 읽는 곳 (2026-12-26 시험: 차단 안내 없이 시간 초과) */
+  pcOnly?: boolean;
   read(page: number, since: string): Promise<Page>;
 }
 
 export class Blocked extends Error {}
+/** 화면은 열렸는데 자료 줄이 하나도 없음. 둘째 쪽부터는 목록이 끝난 것으로 본다 */
+export class NoRows extends Error {}
 
 /** 브라우저인 척하지 않고 프로그램임을 밝힌다 */
 const UA = "PublicNoticeReader/1.0 (non-commercial; reads public list pages once a day)";
@@ -110,7 +114,7 @@ const wasBlocked = (html: string) =>
 function must(html: string, page: Page): Page {
   if (page.docs.length + page.dropped > 0) return page;
   if (wasBlocked(html)) throw new Blocked("차단 또는 점검 화면이 나왔습니다");
-  throw new Error("목록을 찾지 못했습니다. 화면 모양이 바뀌었을 수 있습니다");
+  throw new NoRows("목록을 찾지 못했습니다. 화면 모양이 바뀌었을 수 있습니다");
 }
 
 // ------------------------------------------------------------------ 공단 공시 (ALIO)
@@ -154,7 +158,7 @@ interface AlioRes {
 
 const alio = (form: string, name: string, kind: string, scope: Scope, enfc = ""): Source => ({
   key: `alio-${form.toLowerCase()}`, org: KSPO, name: `${name} (알리오)`, scope,
-  url: "https://www.alio.go.kr/item/itemOrganList.do?apbaId=C0029",
+  url: "https://www.alio.go.kr/item/itemOrganList.do?apbaId=C0029", maxPages: 5,
   read: async (pageNo) => parseAlio(await postJson("https://www.alio.go.kr/item/itemReportListSusi.json", {
     pageNo, apbaId: "C0029", apbaType: "A2003", reportFormRootNo: form, search_word: "", search_flag: "title", bid_type: "", enfc_istt: enfc,
   }), form, kind),
@@ -226,7 +230,7 @@ export const parseLepo = (html: string, board: string, kind: string) => readRows
   },
 );
 const lepo = (board: string, name: string, kind: string): Source => ({
-  key: `lepo-${board}`, org: LEPO, name, scope: "own", url: `https://www.lepopark.or.kr/post/${board}/`, maxPages: 3,
+  key: `lepo-${board}`, org: LEPO, name, scope: "own", url: `https://www.lepopark.or.kr/post/${board}/`, pcOnly: true,
   read: async (page) => {
     const html = await request(`https://www.lepopark.or.kr/post/${board}/${page > 1 ? `?page=${page}` : ""}`);
     return { ...must(html, parseLepo(html, board, kind)), more: true };
@@ -262,7 +266,7 @@ const biscoContracts = (key: string, word: string): Source => {
   const base = "https://www.bisco.or.kr/news/news08/news08_2/01/index.asp";
   const list = `${base}?search_type1=&search_dept=&keyword=${encodeURIComponent(word)}`;
   return {
-    key, org: BISCO, name: `계약현황 「${word}」`, scope: "always", url: list, maxPages: 3,
+    key, org: BISCO, name: `계약현황 「${word}」`, scope: "always", url: list, pcOnly: true,
     read: async (page) => {
       const html = await request(page > 1 ? `${list}&P=${page}` : list);
       return { ...must(html, parseBiscoContracts(html, base)), more: true };
@@ -271,7 +275,7 @@ const biscoContracts = (key: string, word: string): Source => {
 };
 const biscoBoard = (key: string, name: string, path: string, kind: string): Source => {
   const url = `https://www.bisco.or.kr${path}`;
-  return { key, org: BISCO, name, scope: "other", url, read: async () => { const h = await request(url); return must(h, parseBiscoBoard(h, url, kind)); } };
+  return { key, org: BISCO, name, scope: "other", url, pcOnly: true, read: async () => { const h = await request(url); return must(h, parseBiscoBoard(h, url, kind)); } };
 };
 
 export const parseMcst = (html: string, base: string, kind: string) => readRows(

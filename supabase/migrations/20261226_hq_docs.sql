@@ -8,6 +8,7 @@ create table public.hq_sources (
   url text not null check (url ~ '^https?://'),
   auto boolean not null default true,  -- false = 사람이 직접 열어 확인하는 곳
   note text,
+  stale_hours int not null default 26,  -- 이만큼 성공이 없으면 '확인 못 함'
   active boolean not null default true
 );
 create table public.hq_docs (
@@ -74,13 +75,13 @@ end $$;
 revoke all on function public.hq_ingest(text,text,jsonb,boolean,int) from public, anon, authenticated;
 grant execute on function public.hq_ingest(text,text,jsonb,boolean,int) to service_role;
 
--- 자료원별 지금 상태. 수집이 아예 안 돌아도 26시간 뒤 '확인 못 함'으로 드러난다
+-- 자료원별 지금 상태. 수집이 아예 안 돌아도 하루쯤 뒤 '확인 못 함'으로 드러난다
 create view public.hq_source_state with (security_invoker = true) as
 select s.key, s.org, s.name, s.url, s.auto, s.note, o.checked_at as last_ok_at,
   case when l.ok then null else l.error end as error,
   coalesce(o.added, 0) as added, coalesce(o.dropped, 0) as dropped, coalesce(o.gap, false) as gap,
   case when not s.auto then '사람이 확인'
-       when o.id is null or not l.ok or o.checked_at < now() - interval '26 hours' then '확인 못 함'
+       when o.id is null or not l.ok or o.checked_at < now() - make_interval(hours => s.stale_hours) then '확인 못 함'
        when o.added > 0 then '새 자료 있음' else '새 자료 없음' end as state
 from public.hq_sources s
 left join lateral (select * from public.hq_checks where source = s.key order by id desc limit 1) l on true
