@@ -190,13 +190,14 @@ export function parseG2b(json: G2bRes, page: number, size: number): Page {
   for (const r of list) {
     // 제목에 <b> 표시와 &#40; 같은 글자가 두 겹으로 들어 있다
     const name = clean(cheerio.load(cheerio.load(r.bizNm ?? "", null, false).text(), null, false).text());
-    const posted_on = toDate(Number(r.pbancPstgDt) ? r.pbancPstgDt! : r.bizYmd ?? "");
+    // 입찰공고는 공고한 날, 개찰·계약 등은 그 일이 있었던 날이다
+    const posted_on = toDate(r.untySrchSeCd === "BK" ? r.pbancPstgDt || r.bizYmd || "" : r.bizYmd || r.pbancPstgDt || "");
     if (!name || !r.bizNo || !posted_on) continue;
     const bid = /^BK/.test(r.untySrchSeCd ?? "") && /^R\d+BK/.test(r.bizNo);
     docs.push({
       ext_id: `${r.untySrchSeCd}|${r.bizNo}|${r.bizOrd ?? ""}`,
       kind: "입찰·계약", title: `[${r.untySrchSeNm}] ${name}`, posted_on,
-      url: bid ? `https://www.g2b.go.kr/link/PNPE027_01/single/?bidPbancNo=${r.bizNo}&bidPbancOrd=${r.bizOrd || "000"}` : "https://www.g2b.go.kr/",
+      url: bid ? `https://www.g2b.go.kr/link/PNPE027_01/single/?bidPbancNo=${r.bizNo}&bidPbancOrd=${r.bizOrd || "000"}` : `https://www.g2b.go.kr/#${r.bizNo}`, // 바로 가는 주소가 없어 번호로 찾아야 한다
       summary: [r.dmstUntyGrpNm, r.bidCtrtMthdNm, Number(r.ctrtAmt) ? `${Number(r.ctrtAmt).toLocaleString("ko-KR")}원` : "", `번호 ${r.bizNo}`].filter(Boolean).join(", "),
     });
   }
@@ -259,7 +260,8 @@ export const parseBiscoBoard = (html: string, base: string, kind: string) => rea
     const id = href.match(/bidx=(\d+)/)?.[1] ?? "";
     const day = cells(r).filter((t) => /^20\d\d-\d\d-\d\d$/.test(t)).at(-1) ?? "";
     return { ext_id: id, kind, title: clean(a.text()), posted_on: toDate(day),
-      url: `${base}?bcIdx=${href.match(/bcIdx=(\d+)/)?.[1] ?? ""}&MODE=V&bidx=${id}` };
+      // 이사회 글은 읽기 주소로 열어도 명단만 보여 목록으로 보낸다
+      url: kind === "이사회" ? `${base}#${id}` : `${base}?bcIdx=${href.match(/bcIdx=(\d+)/)?.[1] ?? ""}&MODE=V&bidx=${id}` };
   },
 );
 const biscoContracts = (key: string, word: string): Source => {
@@ -273,9 +275,9 @@ const biscoContracts = (key: string, word: string): Source => {
     },
   };
 };
-const biscoBoard = (key: string, name: string, path: string, kind: string): Source => {
+const biscoBoard = (key: string, name: string, path: string, kind: string, scope: Scope = "other"): Source => {
   const url = `https://www.bisco.or.kr${path}`;
-  return { key, org: BISCO, name, scope: "other", url, pcOnly: true, read: async () => { const h = await request(url); return must(h, parseBiscoBoard(h, url, kind)); } };
+  return { key, org: BISCO, name, scope, url, pcOnly: true, read: async () => { const h = await request(url); return must(h, parseBiscoBoard(h, url, kind)); } };
 };
 
 export const parseMcst = (html: string, base: string, kind: string) => readRows(
@@ -289,7 +291,7 @@ export const parseMcst = (html: string, base: string, kind: string) => readRows(
     const title = clean(r.find("a[href*='pSeq='] .tit").first().text()) || clean(r.find("a[href*='pSeq=']").first().text());
     return { ext_id: id?.[2] ?? "", kind, title: org && !title.includes(org) ? `${org} ${title}` : title,
       posted_on: toDate(cell("게시일") || term), url: id ? new URL(`${id[1]}?pSeq=${id[2]}`, base).toString() : base,
-      summary: term ? `예고기간 ${term}` : undefined };
+      summary: toDate(term) ? `예고기간 ${term}` : undefined };
   },
   { dateless: kind === "입법예고" }, // 끝난 예고는 날짜 대신 '만료'라고 나온다
 );
@@ -324,7 +326,7 @@ export const parseKcycle = (html: string, base: string, kind: string) => readRow
     const id = (a.attr("onclick") ?? "").match(/fnMoveDetail\(["'](\d+)/)?.[1] ?? "";
     const td = cells(r);
     return { ext_id: id, kind, title: clean(a.text()), posted_on: toDate(td.find((t) => /^\d{4}[.-]\d{2}[.-]\d{2}\.?$/.test(t)) ?? ""),
-      url: kind === "공지" ? `${base}#${id}` : `${base}/${id}`, pinned: !/^\d+$/.test(td[0] ?? "") };
+      url: `${base}/${id}`, pinned: !/^\d+$/.test(td[0] ?? "") };
   },
 );
 const kcycle = (key: string, name: string, path: string, kind: string): Source => {
@@ -362,7 +364,7 @@ export const SOURCES: Source[] = [
   alio("21028", "노사협의회", "노사", "always"),
   alio("43005", "이사회 회의록", "이사회", "always"),
   alio("21110", "내부규정", "규정", "other"),
-  alio("43006", "감사결과", "감사", "other"),
+  alio("43006", "감사결과", "감사", "always"),
   alio("B1210", "국회 지적사항", "감사", "always"),
   alio("B1220-P2200", "감사원 지적사항", "감사", "always", "P2200"),
   alio("B1220-P2300", "문체부 지적사항", "감사", "always", "P2300"),
@@ -376,8 +378,8 @@ export const SOURCES: Source[] = [
   lepo("openresult", "정보공개 처리현황", "공시"),
   biscoContracts("bisco-contract-keirin", "경륜"),
   biscoContracts("bisco-contract-spo1", "스포원"),
-  biscoBoard("bisco-council", "이사회", "/pub/pub03/pub03_6/", "이사회"),
-  biscoBoard("bisco-audit", "감사결과", "/pub/pub05/pub06/pub06_4/", "감사"),
+  biscoBoard("bisco-council", "이사회", "/pub/pub03/pub03_6/", "이사회", "always"),
+  biscoBoard("bisco-audit", "감사결과", "/pub/pub05/pub06/pub06_4/", "감사", "always"),
   biscoBoard("bisco-press", "보도자료", "/news/news06/news06_2/", "보도자료"),
   biscoBoard("bisco-explain", "해명자료", "/news/news06/news06_3/", "보도자료"),
   mcst("press", "보도자료", "/site/s_notice/press/pressList.jsp", "보도자료"),

@@ -76,6 +76,7 @@ function DocItem({ d, src, cases, password, onTaken }: {
       {d.summary && <p className="text-sm break-keep">{d.summary}</p>}
       {d.grade_note && <p className="text-sm break-keep">까닭: {d.grade_note}</p>}
       {d.old_title && d.old_title !== d.title && <p className="text-sm text-muted-foreground break-keep">바뀌기 전 제목: {d.old_title}</p>}
+      {d.url.startsWith("https://www.g2b.go.kr/#") && <p className="text-xs text-muted-foreground">바로 가는 주소가 없습니다. 나라장터에서 위 번호로 찾으세요.</p>}
       <div className="flex flex-wrap items-center gap-2 pt-1">
         <a href={d.url} target="_blank" rel="noreferrer" className={buttonVariants({ size: "sm", variant: "outline" })}>원문 열기 <ExternalLink className="size-3.5" /></a>
         {d.case_id ? <span className="text-sm text-muted-foreground">사건에 넣음{taken && `: ${taken.title}`}</span>
@@ -177,7 +178,7 @@ export function PublicDocs({ password, cases, onTaken }: { password: string; cas
         </div>
         <SourceStatus sources={sources} error={srcError} />
         {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
-        {total !== null && !error && <p className="text-sm font-medium">{total.toLocaleString()}건 중 {docs.length}건 표시</p>}
+        {total !== null && !error && <p className="text-sm font-medium">{total.toLocaleString()}건 중 {docs.length}건 표시{filter.q && filter.view === "관련 자료" && " (모아 둔 자료 전체에서 찾음)"}</p>}
         {!busy && !error && docs.length === 0 && (
           <p className="py-3 text-sm break-keep">
             모아 둔 자료에는 없습니다. {blind.length > 0 ? `${blind.length}곳은 확인하지 못했으므로 "없다"는 뜻은 아닙니다.` : "우리가 읽는 곳에서 못 찾았다는 뜻입니다."}

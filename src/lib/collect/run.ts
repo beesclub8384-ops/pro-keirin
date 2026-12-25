@@ -9,7 +9,7 @@ export interface Outcome { key: string; state: "ok" | "fail" | "skip"; seen: num
 const GAP_MS = 2000; // 같은 누리집에 연달아 요청할 때 쉬는 시간
 const HOSTS_AT_ONCE = 4;
 /** 이 시간이 지나도록 성공이 없으면 화면에 '확인 못 함'으로 뜬다. PC 는 GitHub 예약이 늦어 조금 넉넉히 */
-const STALE_H = { server: 26, pc: 33 };
+const STALE_H = { server: 25, pc: 33 };
 const BUDGET_MS = 240_000; // Vercel 함수 300초 안에 기록까지 남긴다
 const kst = (t: number | string | Date) => new Date(new Date(t).getTime() + 9 * 3600_000).toISOString().slice(0, 10);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -25,7 +25,8 @@ export async function readSource(src: Source, since: string, known: (ids: string
   const all = new Map<string, Doc>();
   let dropped = 0;
   let gap = false;
-  const max = src.maxPages ?? 3;
+  // 처음에는 몇 쪽만 채우고, 그 뒤로 밀렸을 때는 아는 글이 나올 때까지 더 깊이 읽는다
+  const max = first ? src.maxPages ?? 3 : 10;
   for (let page = 1; page <= max; page++) {
     if (page > 1) await sleep(GAP_MS);
     let p: Page;
