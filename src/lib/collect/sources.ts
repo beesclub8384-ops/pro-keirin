@@ -39,10 +39,14 @@ export interface Source {
   url: string;
   scope: Scope;
   maxPages?: number;
+  /** 서울 서버에서는 연결이 안 되어 사무실 PC 만 읽는 곳 (2026-12-26 시험: 차단 안내 없이 시간 초과) */
+  pcOnly?: boolean;
   read(page: number, since: string): Promise<Page>;
 }
 
 export class Blocked extends Error {}
+/** 화면은 열렸는데 자료 줄이 하나도 없음. 둘째 쪽부터는 목록이 끝난 것으로 본다 */
+export class NoRows extends Error {}
 
 /** 브라우저인 척하지 않고 프로그램임을 밝힌다 */
 const UA = "PublicNoticeReader/1.0 (non-commercial; reads public list pages once a day)";
@@ -110,7 +114,7 @@ const wasBlocked = (html: string) =>
 function must(html: string, page: Page): Page {
   if (page.docs.length + page.dropped > 0) return page;
   if (wasBlocked(html)) throw new Blocked("차단 또는 점검 화면이 나왔습니다");
-  throw new Error("목록을 찾지 못했습니다. 화면 모양이 바뀌었을 수 있습니다");
+  throw new NoRows("목록을 찾지 못했습니다. 화면 모양이 바뀌었을 수 있습니다");
 }
 
 // ------------------------------------------------------------------ 공단 공시 (ALIO)
@@ -154,7 +158,7 @@ interface AlioRes {
 
 const alio = (form: string, name: string, kind: string, scope: Scope, enfc = ""): Source => ({
   key: `alio-${form.toLowerCase()}`, org: KSPO, name: `${name} (알리오)`, scope,
-  url: "https://www.alio.go.kr/item/itemOrganList.do?apbaId=C0029",
+  url: "https://www.alio.go.kr/item/itemOrganList.do?apbaId=C0029", maxPages: 5,
   read: async (pageNo) => parseAlio(await postJson("https://www.alio.go.kr/item/itemReportListSusi.json", {
     pageNo, apbaId: "C0029", apbaType: "A2003", reportFormRootNo: form, search_word: "", search_flag: "title", bid_type: "", enfc_istt: enfc,
   }), form, kind),
@@ -226,7 +230,7 @@ export const parseLepo = (html: string, board: string, kind: string) => readRows
   },
 );
 const lepo = (board: string, name: string, kind: string): Source => ({
-  key: `lepo-${board}`, org: LEPO, name, scope: "own", url: `https://www.lepopark.or.kr/post/${board}/`, maxPages: 3,
+  key: `lepo-${board}`, org: LEPO, name, scope: "own", url: `https://www.lepopark.or.kr/post/${board}/`, pcOnly: true,
   read: async (page) => {
     const html = await request(`https://www.lepopark.or.kr/post/${board}/${page > 1 ? `?page=${page}` : ""}`);
     return { ...must(html, parseLepo(html, board, kind)), more: true };
@@ -262,7 +266,7 @@ const biscoContracts = (key: string, word: string): Source => {
   const base = "https://www.bisco.or.kr/news/news08/news08_2/01/index.asp";
   const list = `${base}?search_type1=&search_dept=&keyword=${encodeURIComponent(word)}`;
   return {
-    key, org: BISCO, name: `계약현황 「${word}」`, scope: "always", url: list, maxPages: 3,
+    key, org: BISCO, name: `계약현황 「${word}」`, scope: "always", url: list, pcOnly: true,
     read: async (page) => {
       const html = await request(page > 1 ? `${list}&P=${page}` : list);
       return { ...must(html, parseBiscoContracts(html, base)), more: true };
@@ -271,7 +275,7 @@ const biscoContracts = (key: string, word: string): Source => {
 };
 const biscoBoard = (key: string, name: string, path: string, kind: string): Source => {
   const url = `https://www.bisco.or.kr${path}`;
-  return { key, org: BISCO, name, scope: "other", url, read: async () => { const h = await request(url); return must(h, parseBiscoBoard(h, url, kind)); } };
+  return { key, org: BISCO, name, scope: "other", url, pcOnly: true, read: async () => { const h = await request(url); return must(h, parseBiscoBoard(h, url, kind)); } };
 };
 
 export const parseMcst = (html: string, base: string, kind: string) => readRows(
@@ -351,16 +355,6 @@ const council = (key: string, word: string): Source => ({
   },
 });
 
-/** 정보공개포털: robots 가 허용한 첫 화면만 보고, 공문 검색이 다시 열렸는지만 확인한다 */
-export function parsePortal(html: string): Page {
-  if (!html.includes("정보공개")) throw new Error("첫 화면을 알아볼 수 없습니다");
-  const closed = html.includes("service_inspection");
-  const today = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
-  return { dropped: 0, docs: [closed
-    ? { ext_id: "closed", kind: "공지", title: "정보공개포털 공문 검색이 점검으로 닫혀 있음", posted_on: "2026-11-12", url: "https://www.open.go.kr/" }
-    : { ext_id: "reopened", kind: "공지", title: "정보공개포털 공문 검색이 다시 열린 것으로 보임", posted_on: today, url: "https://www.open.go.kr/" }] };
-}
-
 export const SOURCES: Source[] = [
   alio("21026", "단체협약", "노사", "always"),
   alio("21025", "교섭창구 단일화", "노사", "always"),
@@ -373,7 +367,7 @@ export const SOURCES: Source[] = [
   alio("B1220-P2200", "감사원 지적사항", "감사", "always", "P2200"),
   alio("B1220-P2300", "문체부 지적사항", "감사", "always", "P2300"),
   alio("B1260", "연구용역 보고서", "연구", "other"),
-  g2b("g2b-keirin", "나라장터", "모든 기관의 「경륜」 입찰·계약", "other", "경륜"),
+  g2b("g2b-keirin", "나라장터", "모든 기관의 「경륜」 입찰·계약", "always", "경륜"),
   g2b("g2b-lepo", LEPO, "입찰·계약 (나라장터)", "own", "", "IN0100000104368 B554413"),
   lepo("open", "정보공개 (이사회·감사·수의계약)", "이사회"),
   lepo("cast", "보도자료", "보도자료"),
@@ -399,14 +393,14 @@ export const SOURCES: Source[] = [
   council("cwc-lepo", "레포츠파크"),
   kcycle("press", "경륜경정총괄본부 보도자료", "/company/press", "보도자료"),
   kcycle("notice", "경륜경정총괄본부 공지", "/customerplaza/notice", "공지"),
-  { key: "open-portal", org: "행정안전부", name: "정보공개포털 (공문 검색이 다시 열렸나)", scope: "always", url: "https://www.open.go.kr/",
-    read: async () => parsePortal(await request("https://www.open.go.kr/")) },
 ];
 
 /** 자동으로 읽지 않는 곳. 화면에 '사람이 확인'으로 정직하게 보여 준다 */
 const NO = "누리집이 자동 읽기를 금지해 직접 열어야 합니다";
 const LATER = "자동으로 읽는 방법을 아직 확인하지 못했습니다";
 export const MANUAL: { key: string; org: string; name: string; url: string; note: string }[] = [
+  { key: "open-portal", org: "행정안전부", name: "정보공개포털 공문 검색 (여러 기관의 공문)", url: "https://www.open.go.kr/",
+    note: "2026년 11월 12일부터 점검으로 닫혀 있습니다. 다시 열렸는지는 직접 열어 봐야 압니다" },
   { key: "m-kspo", org: KSPO, name: "공단 누리집 공지·보도자료", url: "https://www.kspo.or.kr/", note: NO },
   { key: "m-bill", org: "국회", name: "의안 (경륜·경정법)", url: "https://likms.assembly.go.kr/bill/", note: NO },
   { key: "m-assembly", org: "국회", name: "회의록 (문화체육관광위원회)", url: "https://record.assembly.go.kr/", note: LATER },

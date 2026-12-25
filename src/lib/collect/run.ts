@@ -1,13 +1,15 @@
 /** 상황실 「공공자료」 수집 실행. Vercel cron(매일 새벽)과 사무실 PC(저녁 보충)가 같이 쓴다. */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { judge, mask } from "./relevance";
-import { Blocked, MANUAL, SOURCES, type Doc, type Source } from "./sources";
+import { Blocked, MANUAL, NoRows, SOURCES, type Doc, type Page, type Source } from "./sources";
 
 export type Runner = "vercel" | "pc" | "manual";
 export interface Outcome { key: string; state: "ok" | "fail" | "skip"; seen: number; added: number; dropped: number; gap: boolean; error?: string }
 
 const GAP_MS = 2000; // 같은 누리집에 연달아 요청할 때 쉬는 시간
 const HOSTS_AT_ONCE = 4;
+/** 이 시간이 지나도록 성공이 없으면 화면에 '확인 못 함'으로 뜬다. PC 는 GitHub 예약이 늦어 조금 넉넉히 */
+const STALE_H = { server: 26, pc: 33 };
 const BUDGET_MS = 240_000; // Vercel 함수 300초 안에 기록까지 남긴다
 const kst = (t: number | string | Date) => new Date(new Date(t).getTime() + 9 * 3600_000).toISOString().slice(0, 10);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -23,14 +25,23 @@ export async function readSource(src: Source, since: string, known: (ids: string
   const all = new Map<string, Doc>();
   let dropped = 0;
   let gap = false;
-  const max = first ? 1 : src.maxPages ?? 3;
+  const max = src.maxPages ?? 3;
   for (let page = 1; page <= max; page++) {
     if (page > 1) await sleep(GAP_MS);
-    const p = await src.read(page, since);
+    let p: Page;
+    try {
+      p = await src.read(page, since);
+    } catch (e) {
+      if (page > 1 && e instanceof NoRows) break; // 앞 쪽이 마지막이었다
+      throw e;
+    }
     if (p.docs.length + p.dropped === 0 && !p.emptyOk && page === 1) throw new Error("0건은 정상으로 보지 않습니다");
     dropped += p.dropped;
     p.docs.forEach((d) => { if (!all.has(d.ext_id)) all.set(d.ext_id, d); });
-    if (first) break;
+    if (first) {
+      if (!p.more) break;
+      continue; // 처음에는 몇 쪽까지만 채운다. 옛 자료라 놓침으로 보지 않는다
+    }
     // 아는 글이 하나라도 나오면 지난번에 읽은 곳까지 온 것이다. 고정 글은 늘 아는 글이라 뺀다
     const free = p.docs.filter((d) => !d.pinned).map((d) => d.ext_id);
     const seen = await known(free);
@@ -48,20 +59,19 @@ export async function readSource(src: Source, since: string, known: (ids: string
 
 export async function collect(sb: SupabaseClient | null, runner: Runner, only?: string[]): Promise<Outcome[]> {
   const started = Date.now();
-  const today = kst(started);
-  const list = only?.length ? SOURCES.filter((s) => only.includes(s.key)) : SOURCES;
+  const list = SOURCES.filter((s) => (!only?.length || only.includes(s.key)) && !(runner === "vercel" && s.pcOnly));
   const checks = new Map<string, { ok: boolean; error: string | null; runner: string; checked_at: string }[]>();
 
   if (sb) {
     const rows = [
-      ...SOURCES.map(({ key, org, name, url }) => ({ key, org, name, url, auto: true, note: null as string | null })),
-      ...MANUAL.map((m) => ({ ...m, auto: false })),
+      ...SOURCES.map(({ key, org, name, url, pcOnly }) => ({ key, org, name, url, auto: true, note: null as string | null, stale_hours: pcOnly ? STALE_H.pc : STALE_H.server })),
+      ...MANUAL.map((m) => ({ ...m, auto: false, stale_hours: STALE_H.server })),
     ];
     const up = await sb.from("hq_sources").upsert(rows, { onConflict: "key" });
     if (up.error) throw new Error(`자료원 목록 저장 실패: ${up.error.message}`);
-    // 자료원마다 마지막 성공과 오늘 기록만 있으면 된다
+    // 하루 최대 2번이라 60건이면 한 달치다
     for (const s of list) {
-      const { data, error } = await sb.from("hq_checks").select("ok, error, runner, checked_at").eq("source", s.key).order("id", { ascending: false }).limit(20);
+      const { data, error } = await sb.from("hq_checks").select("ok, error, runner, checked_at").eq("source", s.key).order("id", { ascending: false }).limit(60);
       if (error) throw new Error(`확인 기록 읽기 실패: ${error.message}`);
       checks.set(s.key, data);
     }
@@ -72,9 +82,12 @@ export async function collect(sb: SupabaseClient | null, runner: Runner, only?: 
     const o: Outcome = { key: src.key, state: "ok", seen: 0, added: 0, dropped: 0, gap: false };
     out.push(o);
     const past = checks.get(src.key) ?? [];
-    const now = past.filter((c) => kst(c.checked_at) === today);
-    // 하루 최대 2번. PC 는 오늘 성공했거나 막힌 곳을 다시 두드리지 않는다
-    if (runner !== "manual" && now.some((c) => (runner === "pc" ? c.ok || c.error?.startsWith("막힘") : c.ok && c.runner === runner))) {
+    // 하루 최대 2번. 서버는 하루 1번 성공하면 끝(cron 이 겹쳐 불러도), PC 는 최근에 성공했거나 막힌 곳을 다시 두드리지 않는다.
+    // PC 예약은 자정을 넘겨 돌 때가 있어 날짜가 아니라 시간으로 센다
+    const within = (h: number) => past.filter((c) => started - Date.parse(c.checked_at) < h * 3600_000);
+    const done = runner === "pc" ? within(src.pcOnly ? 12 : 20).some((c) => c.ok || c.error?.startsWith("막힘"))
+      : past.some((c) => c.ok && c.runner === runner && kst(c.checked_at) === kst(started));
+    if (runner !== "manual" && done) {
       o.state = "skip";
       return null;
     }
