@@ -404,7 +404,6 @@ export const MANUAL: { key: string; org: string; name: string; url: string; note
   { key: "open-portal", org: "행정안전부", name: "정보공개포털 공문 검색 (여러 기관의 공문)", url: "https://www.open.go.kr/",
     note: "2026년 11월 12일부터 점검으로 닫혀 있습니다. 다시 열렸는지는 직접 열어 봐야 압니다" },
   { key: "m-kspo", org: KSPO, name: "공단 누리집 공지·보도자료", url: "https://www.kspo.or.kr/", note: NO },
-  { key: "m-spo1", org: BISCO, name: "스포원 경륜공지와 공지사항", url: "https://www.spo1.or.kr/", note: NO },
   { key: "m-bill", org: "국회", name: "의안 (경륜·경정법)", url: "https://likms.assembly.go.kr/bill/", note: NO },
   { key: "m-assembly", org: "국회", name: "회의록 (문화체육관광위원회)", url: "https://record.assembly.go.kr/", note: LATER },
   { key: "m-gnc", org: "경남도의회", name: "회의록", url: "https://council.gyeongnam.go.kr/", note: NO },
