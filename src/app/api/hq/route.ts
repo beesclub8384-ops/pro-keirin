@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { createAdminClient, fetchAllRows } from "@/lib/supabase";
 import {
-  CASE_STATUS, KINDS, LABELS, LEVELS, ORGS, OUTCOMES, RESULTS, TIERS, VERIFIED, WATCH_RESULTS,
+  CASE_STATUS, DOC_ORG, DOC_PAGE, DOC_VIEWS, KINDS, LABELS, LEVELS, ORGS, OUTCOMES, RESULTS, TIERS, VERIFIED, WATCH_RESULTS,
   snoozeDate, todayKst,
-  type HqAudit, type HqCase, type HqEvent, type HqForecast, type HqInbox, type HqOption, type HqRun, type HqWatch,
+  type HqAudit, type HqCase, type HqDoc, type HqEvent, type HqForecast, type HqInbox, type HqOption, type HqRun, type HqSource, type HqWatch,
 } from "@/lib/hq";
 
 /**
@@ -295,6 +295,52 @@ async function run(b: Body): Promise<unknown> {
         last_note: optText(b, "note", 500),
         ...(result === "확인 못 함" ? {} : { last_ok_on: today }),
       });
+    }
+
+    case "doc-sources":
+      return { sources: await all<HqSource>("hq_source_state", "*", "key") };
+
+    // 공공자료 찾기. 양이 많아 "all" 에 넣지 않고 30건씩 따로 부른다. 총수는 DB 가 센 값이다
+    case "docs": {
+      const view = pick(b, "view", DOC_VIEWS, "보기");
+      const org = optText(b, "org", 50);
+      const page = Math.max(0, Math.min(1000, Math.trunc(Number(b.page)) || 0));
+      let q = sb.from("hq_docs").select("*, src:hq_sources!inner(org)", { count: "exact" });
+      if (view === "관련 자료") q = q.eq("hit", true);
+      if (view === "알린 것") q = q.in("grade", ["먼저", "아침"]);
+      if (org) q = q.eq("src.org", org);
+      for (const w of (optText(b, "q", 100) ?? "").split(/\s+/).filter(Boolean)) {
+        const safe = w.replace(/[%_\\,()"'*:]/g, "");
+        if (safe) q = q.or(`title.ilike.%${safe}%,summary.ilike.%${safe}%`);
+      }
+      const { data, error, count } = await q
+        .order("posted_on", { ascending: false, nullsFirst: false }).order("id", { ascending: false })
+        .range(page * DOC_PAGE, (page + 1) * DOC_PAGE - 1);
+      if (error) throw new Error(error.message);
+      return { docs: data as unknown as HqDoc[], total: count ?? 0 };
+    }
+
+    // 공공자료를 사건에 넣는다. 먼저 자리를 잡아(case_id) 두 번 눌러도 한 번만 들어가게 한다
+    case "doc-take": {
+      const id = idOf(b);
+      const case_id = idOf(b, "case_id");
+      const { data: d, error } = await sb.from("hq_docs").update({ case_id }).eq("id", id).is("case_id", null)
+        .select("title, summary, posted_on, url, src:hq_sources(org, name)").maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!d) throw new BadInput("이미 사건에 넣은 자료입니다. 새로고침해주세요");
+      const src = d.src as unknown as { org: string; name: string };
+      const org = DOC_ORG[src.org] ?? "기타";
+      try {
+        await insert("hq_events", {
+          case_id, org, kind: "행동", happened_on: d.posted_on,
+          body: `${org === "기타" ? `${src.org}: ` : ""}${d.title}${d.summary ? `. ${d.summary}` : ""}`,
+          label: "상대 주장", verified: "미확인", source_text: `${src.org} ${src.name}`, source_url: d.url,
+        });
+      } catch (e) {
+        await sb.from("hq_docs").update({ case_id: null }).eq("id", id);
+        throw e;
+      }
+      return { ok: true };
     }
 
     default:

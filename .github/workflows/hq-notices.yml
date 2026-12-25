@@ -7,6 +7,13 @@ on:
   schedule:
     - cron: '17 12 * * *'
   workflow_dispatch:
+    inputs:
+      docs_args:
+        description: '공공자료 수집 옵션 (--dry-run, --manual, --only=키)'
+        default: ''
+
+# 밀린 실행이 겹쳐 돌지 않게 한다
+concurrency: hq-notices
 
 # self-hosted Windows 러너: PowerShell 스크립트 실행 정책 차단 회피 → cmd로 실행
 defaults:
@@ -40,7 +47,17 @@ jobs:
         run: fc /b package-lock.json node_modules\.ci-lock >nul 2>&1 || (npm ci && copy /y package-lock.json node_modules\.ci-lock)
 
       - name: Fetch notices (부산·창원)
+        if: ${{ !inputs.docs_args }}
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: npx tsx scripts/fetch-hq-notices.ts
+
+      # 공공자료(알리오·나라장터·의회 등): 새벽 Vercel 이 못 읽은 자료원만 보충한다
+      - name: Fetch public docs (보충)
+        if: ${{ !cancelled() }}
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          DOCS_ARGS: ${{ inputs.docs_args }}
+        run: npx tsx scripts/fetch-hq-docs.ts %DOCS_ARGS%

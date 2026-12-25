@@ -257,3 +257,50 @@ export interface HqFile {
   handled_at: string | null;
   case_id: number | null;
 }
+
+// ------------------------------------------------------------------ 공공자료
+
+export const DOC_VIEWS = ["관련 자료", "알린 것", "모두"] as const;
+export const DOC_PAGE = 30;
+
+export interface HqDoc {
+  id: number;
+  source: string;
+  kind: string;
+  title: string;
+  posted_on: string | null;
+  url: string;
+  summary: string | null;
+  hit: boolean;
+  backlog: boolean;
+  old_title: string | null;
+  changed_at: string | null;
+  first_seen_at: string;
+  grade: string | null;
+  grade_note: string | null;
+  case_id: number | null;
+}
+
+/** 자료원별 지금 상태 (DB 보기 hq_source_state) */
+export interface HqSource {
+  key: string;
+  org: string;
+  name: string;
+  url: string;
+  auto: boolean;
+  note: string | null;
+  last_ok_at: string | null;
+  error: string | null;
+  added: number;
+  dropped: number;
+  gap: boolean;
+  state: string;
+}
+
+/** 자료원의 기관 이름 → 상황실 기관. 없으면 '기타'로 두고 제목 앞에 기관명을 붙인다 */
+export const DOC_ORG: Record<string, (typeof ORGS)[number]> = {
+  국민체육진흥공단: "광명",
+  창원레포츠파크: "창원",
+  부산시설공단: "부산",
+  문체부: "문체부",
+};

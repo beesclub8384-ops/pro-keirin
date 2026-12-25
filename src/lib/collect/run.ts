@@ -1,0 +1,128 @@
+/** 상황실 「공공자료」 수집 실행. Vercel cron(매일 새벽)과 사무실 PC(저녁 보충)가 같이 쓴다. */
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { judge, mask } from "./relevance";
+import { Blocked, MANUAL, SOURCES, type Doc, type Source } from "./sources";
+
+export type Runner = "vercel" | "pc" | "manual";
+export interface Outcome { key: string; state: "ok" | "fail" | "skip"; seen: number; added: number; dropped: number; gap: boolean; error?: string }
+
+const GAP_MS = 2000; // 같은 누리집에 연달아 요청할 때 쉬는 시간
+const HOSTS_AT_ONCE = 4;
+const BUDGET_MS = 240_000; // Vercel 함수 300초 안에 기록까지 남긴다
+const kst = (t: number | string | Date) => new Date(new Date(t).getTime() + 9 * 3600_000).toISOString().slice(0, 10);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** 오류 글에 주소의 매개변수(열쇠·검색어)가 새지 않게 한다. 실행 기록은 공개다 */
+function errText(e: unknown): string {
+  const err = e as Error & { cause?: { code?: string } };
+  return mask(`${err?.message ?? e}${err?.cause?.code ? ` (${err.cause.code})` : ""}`.replace(/\?[^\s)]*/g, "?…")).slice(0, 300);
+}
+
+/** 한 자료원을 다 읽는다. 중간에 실패하면 아무것도 돌려주지 않아 다음번이 빠진 곳을 다시 찾는다 */
+export async function readSource(src: Source, since: string, known: (ids: string[]) => Promise<Set<string>>, first: boolean) {
+  const all = new Map<string, Doc>();
+  let dropped = 0;
+  let gap = false;
+  const max = first ? 1 : src.maxPages ?? 3;
+  for (let page = 1; page <= max; page++) {
+    if (page > 1) await sleep(GAP_MS);
+    const p = await src.read(page, since);
+    if (p.docs.length + p.dropped === 0 && !p.emptyOk && page === 1) throw new Error("0건은 정상으로 보지 않습니다");
+    dropped += p.dropped;
+    p.docs.forEach((d) => { if (!all.has(d.ext_id)) all.set(d.ext_id, d); });
+    if (first) break;
+    // 아는 글이 하나라도 나오면 지난번에 읽은 곳까지 온 것이다. 고정 글은 늘 아는 글이라 뺀다
+    const free = p.docs.filter((d) => !d.pinned).map((d) => d.ext_id);
+    const seen = await known(free);
+    if (free.length === 0 || seen.size > 0) break;
+    if (!p.more || page === max) { gap = true; break; }
+  }
+  const total = all.size + dropped;
+  if (total > 0 && all.size / total < 0.9) throw new Error(`${total}줄 중 ${dropped}줄을 읽지 못했습니다. 화면 모양이 바뀌었을 수 있습니다`);
+  const docs = [...all.values()].map((d) => {
+    const { hit, words } = judge(src.scope, d.title, d.summary);
+    return { ext_id: d.ext_id, kind: d.kind, posted_on: d.posted_on, url: d.url, title: mask(d.title).slice(0, 500), summary: d.summary ? mask(d.summary).slice(0, 500) : null, hit, words };
+  });
+  return { docs, dropped, gap };
+}
+
+export async function collect(sb: SupabaseClient | null, runner: Runner, only?: string[]): Promise<Outcome[]> {
+  const started = Date.now();
+  const today = kst(started);
+  const list = only?.length ? SOURCES.filter((s) => only.includes(s.key)) : SOURCES;
+  const checks = new Map<string, { ok: boolean; error: string | null; runner: string; checked_at: string }[]>();
+
+  if (sb) {
+    const rows = [
+      ...SOURCES.map(({ key, org, name, url }) => ({ key, org, name, url, auto: true, note: null as string | null })),
+      ...MANUAL.map((m) => ({ ...m, auto: false })),
+    ];
+    const up = await sb.from("hq_sources").upsert(rows, { onConflict: "key" });
+    if (up.error) throw new Error(`자료원 목록 저장 실패: ${up.error.message}`);
+    // 자료원마다 마지막 성공과 오늘 기록만 있으면 된다
+    for (const s of list) {
+      const { data, error } = await sb.from("hq_checks").select("ok, error, runner, checked_at").eq("source", s.key).order("id", { ascending: false }).limit(20);
+      if (error) throw new Error(`확인 기록 읽기 실패: ${error.message}`);
+      checks.set(s.key, data);
+    }
+  }
+
+  const out: Outcome[] = [];
+  const one = async (src: Source, blocked: string | null): Promise<string | null> => {
+    const o: Outcome = { key: src.key, state: "ok", seen: 0, added: 0, dropped: 0, gap: false };
+    out.push(o);
+    const past = checks.get(src.key) ?? [];
+    const now = past.filter((c) => kst(c.checked_at) === today);
+    // 하루 최대 2번. PC 는 오늘 성공했거나 막힌 곳을 다시 두드리지 않는다
+    if (runner !== "manual" && now.some((c) => (runner === "pc" ? c.ok || c.error?.startsWith("막힘") : c.ok && c.runner === runner))) {
+      o.state = "skip";
+      return null;
+    }
+    try {
+      if (blocked) throw new Blocked(`같은 누리집이 막혀 건너뜀 (${blocked})`);
+      if (Date.now() - started > BUDGET_MS) throw new Error("시간이 모자라 읽지 못했습니다");
+      const lastOk = past.find((c) => c.ok);
+      const since = kst(Math.min(Date.now() - 30 * 86400_000, lastOk ? Date.parse(lastOk.checked_at) - 3 * 86400_000 : Infinity));
+      const known = async (ids: string[]) => {
+        if (!sb || ids.length === 0) return new Set<string>();
+        const { data, error } = await sb.from("hq_docs").select("ext_id").eq("source", src.key).in("ext_id", ids);
+        if (error) throw new Error(`지난 자료 확인 실패: ${error.message}`);
+        return new Set(data.map((d) => d.ext_id as string));
+      };
+      const r = await readSource(src, since, known, !lastOk);
+      Object.assign(o, { seen: r.docs.length, dropped: r.dropped, gap: r.gap });
+      if (sb) {
+        const { data, error } = await sb.rpc("hq_ingest", { p_source: src.key, p_runner: runner, p_docs: r.docs, p_gap: r.gap, p_dropped: r.dropped });
+        if (error) throw new Error(`저장 실패: ${error.message}`);
+        o.added = data as number;
+      }
+      return null;
+    } catch (e) {
+      const isBlock = e instanceof Blocked;
+      o.state = "fail";
+      o.error = `${isBlock ? "막힘: " : ""}${errText(e)}`;
+      if (sb) {
+        const { error } = await sb.from("hq_checks").insert({ source: src.key, runner, ok: false, error: o.error });
+        if (error) o.error += ` / 실패 기록도 저장하지 못함: ${error.message}`;
+      }
+      return isBlock ? errText(e) : null;
+    }
+  };
+
+  const hosts = new Map<string, Source[]>();
+  for (const s of list) {
+    const h = new URL(s.url).hostname;
+    hosts.set(h, [...(hosts.get(h) ?? []), s]);
+  }
+  const queue = [...hosts.values()];
+  await Promise.all(Array.from({ length: HOSTS_AT_ONCE }, async () => {
+    for (let group = queue.shift(); group; group = queue.shift()) {
+      let blocked: string | null = null;
+      for (const [i, s] of group.entries()) {
+        if (i > 0) await sleep(GAP_MS);
+        blocked = (await one(s, blocked)) ?? blocked;
+      }
+    }
+  }));
+  return out;
+}

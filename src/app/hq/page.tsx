@@ -12,6 +12,7 @@ import {
   type HqData, type HqEvent, type HqForecast, type HqOption, type HqSignal, type HqSignalData, type HqWatch,
 } from "@/lib/hq";
 import { FileBox, OpenOriginal, useFiles } from "./file-box";
+import { PublicDocs } from "./public-docs";
 
 /**
  * 상황실 화면 (/hq) — 확인 → 예측 → 대안 → 결정 → 채점.
@@ -655,6 +656,7 @@ export default function HqPage() {
           <TabsList>
             <TabsTrigger value="today">상황판{asks.length > 0 && ` ${asks.length}`}</TabsTrigger>
             <TabsTrigger value="files">자료함{drafts > 0 && ` ${drafts}`}</TabsTrigger>
+            <TabsTrigger value="docs">공공자료</TabsTrigger>
             <TabsTrigger value="case">사건철</TabsTrigger>
             <TabsTrigger value="org">기관</TabsTrigger>
             <TabsTrigger value="forecast">예측</TabsTrigger>
@@ -665,6 +667,10 @@ export default function HqPage() {
         <TabsContent value="files">
           <FileBox files={box.files} error={box.error} cases={data.cases} password={password} reload={box.reload}
             onAccepted={async (id) => { await load(password); goCase(id); window.scrollTo({ top: 0 }); }} />
+        </TabsContent>
+
+        <TabsContent value="docs">
+          <PublicDocs password={password} cases={data.cases} onTaken={() => load(password)} />
         </TabsContent>
 
         <TabsContent value="today" className="space-y-4">
