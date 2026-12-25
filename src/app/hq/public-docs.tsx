@@ -156,7 +156,7 @@ export function PublicDocs({ password, cases, onTaken }: { password: string; cas
 
   return (
     <Card>
-      <CardContent className="space-y-3">
+      <CardContent className="space-y-3 pt-6">
         <p className="text-sm text-muted-foreground break-keep">
           공공기관이 누리집에 공개한 자료의 제목과 주소입니다. 기관끼리 주고받은 비공개 공문은 여기에 없습니다.
         </p>
