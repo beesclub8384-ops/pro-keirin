@@ -56,7 +56,7 @@ const UA = "PublicNoticeReader/1.0 (non-commercial; reads public list pages once
 /** robots.txt 가 금지하거나 접속을 거절한 누리집. 실수로 넣어도 요청이 나가지 않는다 */
 export const BANNED = ["likms.assembly.go.kr", "www.kspo.or.kr", "council.gyeongnam.go.kr", "council.busan.go.kr", "www.spo1.or.kr", "www.open.go.kr", "www.bai.go.kr"];
 
-async function request(url: string, init: RequestInit = {}): Promise<string> {
+export async function request(url: string, init: RequestInit = {}): Promise<string> {
   if (BANNED.includes(new URL(url).hostname)) throw new Blocked("자동 읽기를 금지한 누리집입니다");
   const res = await fetch(url, {
     ...init,
@@ -72,7 +72,7 @@ async function request(url: string, init: RequestInit = {}): Promise<string> {
   return new TextDecoder(/euc-kr|ks_c|cp949/i.test(charset) ? "euc-kr" : "utf-8").decode(buf);
 }
 
-const postJson = async (url: string, body: unknown) =>
+export const postJson = async (url: string, body: unknown) =>
   JSON.parse(await request(url, {
     method: "POST",
     headers: { "Content-Type": "application/json;charset=UTF-8", Accept: "application/json" },
