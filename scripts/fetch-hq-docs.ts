@@ -23,7 +23,7 @@ async function main() {
   if (!has("--dry-run") && (!url || !key)) throw new Error("NEXT_PUBLIC_SUPABASE_URL 과 SUPABASE_SERVICE_ROLE_KEY 가 필요합니다");
   const out = await collect(has("--dry-run") ? null : createClient(url!, key!), has("--manual") || deep ? "manual" : "pc", only, deep);
   for (const o of out) {
-    console.log(`${o.key}: ${o.state === "ok" ? `${o.seen}건 읽음, 새로 ${o.added}건${o.dropped ? `, 못 읽은 줄 ${o.dropped}` : ""}${o.gap ? ", 놓친 글이 있을 수 있음" : ""}`
+    console.log(`${o.key}: ${o.state === "ok" ? `${o.seen}건 읽음, 새로 ${o.added}건${o.dropped ? `, 못 읽은 줄 ${o.dropped}` : ""}${o.gap ? ", 놓친 글이 있을 수 있음" : ""}${o.note ? ` (${o.note})` : ""}`
       : o.state === "skip" ? "오늘은 건너뜀" : `실패 - ${o.error}`}`);
   }
   if (out.some((o) => o.state === "fail")) process.exitCode = 1;

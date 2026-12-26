@@ -4,7 +4,7 @@ import { judge, mask, maskNames } from "./relevance";
 import { Blocked, MANUAL, NoRows, SOURCES, type Doc, type Page, type Source } from "./sources";
 
 export type Runner = "vercel" | "pc" | "manual";
-export interface Outcome { key: string; state: "ok" | "fail" | "skip"; seen: number; added: number; dropped: number; gap: boolean; error?: string }
+export interface Outcome { key: string; state: "ok" | "fail" | "skip"; seen: number; added: number; dropped: number; gap: boolean; error?: string; note?: string }
 
 const GAP_MS = 2000; // 같은 누리집에 연달아 요청할 때 쉬는 시간
 const HOSTS_AT_ONCE = 4;
@@ -57,8 +57,9 @@ export async function readDeep(src: Source, since: string) {
     const free = p.docs.filter((d) => !d.pinned && d.posted_on);
     if (!src.whole && free.length > 0 && free.every((d) => d.posted_on! < since)) break;
   }
-  const docs = finish(src, [...all.values()]).filter((d) => d.hit || !["other", "kspo"].includes(src.scope));
-  return { docs, dropped, gap: false, pages };
+  const docs = finish(src, [...all.values()]).filter((d) => d.hit || src.whole || !["other", "kspo"].includes(src.scope));
+  const days = [...all.values()].filter((d) => !d.pinned && d.posted_on).map((d) => d.posted_on!).sort();
+  return { docs, dropped, gap: false, note: `${pages}쪽 ${all.size}건 확인, 가장 옛것 ${days[0] ?? "날짜 없음"}` };
 }
 
 /** 한 자료원을 다 읽는다. 중간에 실패하면 아무것도 돌려주지 않아 다음번이 빠진 곳을 다시 찾는다 */
@@ -143,7 +144,7 @@ export async function collect(sb: SupabaseClient | null, runner: Runner, only?: 
         return new Set(data.map((d) => d.ext_id as string));
       };
       const r = deepFrom || src.key === "assembly-minutes" ? await readDeep(src, deepFrom ?? "2024-06-01") : await readSource(src, since, known, !lastOk);
-      Object.assign(o, { seen: r.docs.length, dropped: r.dropped, gap: r.gap });
+      Object.assign(o, { seen: r.docs.length, dropped: r.dropped, gap: r.gap, note: "note" in r ? r.note : undefined });
       if (sb) {
         const save = () => sb.rpc("hq_ingest", { p_source: src.key, p_runner: runner, p_docs: r.docs, p_gap: r.gap, p_dropped: r.dropped });
         let { data, error } = await save();

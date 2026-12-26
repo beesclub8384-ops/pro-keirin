@@ -508,7 +508,7 @@ const bills = (key: string, word: string): Source => ({
 });
 const COMMITTEE = "문화체육관광위원회";
 const minutes: Source = {
-  key: "assembly-minutes", org: "국회", name: "문화체육관광위원회 회의록 (열린국회정보)", scope: "other", url: "https://open.assembly.go.kr/", needs: ASSEMBLY_KEY,
+  key: "assembly-minutes", org: "국회", name: "문화체육관광위원회 회의록 (열린국회정보)", scope: "other", url: "https://open.assembly.go.kr/", needs: ASSEMBLY_KEY, whole: true,
   // 회의록은 늦게 올라온다. 이번 달과 지난 두 달을 매번 다시 읽는다
   read: async (_page, since, deep) => {
     const rows: AssemblyRow[] = [];
