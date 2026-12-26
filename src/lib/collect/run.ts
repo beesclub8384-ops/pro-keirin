@@ -145,7 +145,10 @@ export async function collect(sb: SupabaseClient | null, runner: Runner, only?: 
       const r = deepFrom ? await readDeep(src, deepFrom) : await readSource(src, since, known, !lastOk);
       Object.assign(o, { seen: r.docs.length, dropped: r.dropped, gap: r.gap });
       if (sb) {
-        const { data, error } = await sb.rpc("hq_ingest", { p_source: src.key, p_runner: runner, p_docs: r.docs, p_gap: r.gap, p_dropped: r.dropped });
+        const save = () => sb.rpc("hq_ingest", { p_source: src.key, p_runner: runner, p_docs: r.docs, p_gap: r.gap, p_dropped: r.dropped });
+        let { data, error } = await save();
+        // 오래 읽는 동안 끊긴 연결로 보내다 실패할 때가 있다. 같은 자료는 두 번 들어가지 않으므로 한 번 더 보낸다
+        if (error && /fetch failed/.test(error.message)) { await sleep(2000); ({ data, error } = await save()); }
         if (error) throw new Error(`저장 실패: ${error.message}`);
         o.added = data as number;
       }
