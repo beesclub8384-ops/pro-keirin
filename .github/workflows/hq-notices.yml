@@ -55,9 +55,15 @@ jobs:
 
       # 공공자료(알리오·나라장터·의회 등): 새벽 Vercel 이 못 읽은 자료원만 보충한다
       - name: Fetch public docs (보충)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && inputs.docs_args != 'probe' }}
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           DOCS_ARGS: ${{ inputs.docs_args }}
         run: npx tsx scripts/fetch-hq-docs.ts %DOCS_ARGS%
+
+      - name: Probe (시험)
+        if: ${{ inputs.docs_args == 'probe' }}
+        env:
+          DATA_GO_KR_API_KEY: ${{ secrets.DATA_GO_KR_API_KEY }}
+        run: npx tsx scripts/probe-datago.ts
