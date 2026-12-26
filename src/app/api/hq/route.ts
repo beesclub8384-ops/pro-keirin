@@ -3,7 +3,7 @@ import { createAdminClient, fetchAllRows } from "@/lib/supabase";
 import {
   CASE_STATUS, DOC_ORG, DOC_PAGE, DOC_VIEWS, KINDS, LABELS, LEVELS, ORGS, OUTCOMES, RESULTS, TIERS, VERIFIED, WATCH_RESULTS,
   snoozeDate, todayKst,
-  type HqAudit, type HqCase, type HqDoc, type HqEvent, type HqForecast, type HqInbox, type HqOption, type HqRun, type HqSource, type HqUnit, type HqUnitEvent, type HqWatch,
+  type HqAudit, type HqCase, type HqDoc, type HqEvent, type HqForecast, type HqInbox, type HqOption, type HqPattern, type HqRun, type HqSource, type HqUnit, type HqUnitEvent, type HqWatch,
 } from "@/lib/hq";
 
 /**
@@ -330,6 +330,18 @@ async function run(b: Body): Promise<unknown> {
       }));
       list.sort((x, y) => (y.happened_on ?? "").localeCompare(x.happened_on ?? "") || y.id - x.id);
       return { events: list, cut: data.length >= LIMIT };
+    }
+
+    // 절차·달력 표: 상대가 일하는 순서와 해마다 오는 일. 무효로 돌린 줄은 빼고 준다
+    case "patterns": {
+      const [patterns, units] = await Promise.all([
+        all<Omit<HqPattern, "unit_name"> & { voided_at: string | null }>("hq_patterns"),
+        all<{ id: number; name: string }>("hq_units", "id, name"),
+      ]);
+      const names = new Map(units.map((u) => [u.id, u.name]));
+      return {
+        patterns: patterns.filter((p) => !p.voided_at).map((p) => ({ ...p, unit_name: p.unit_id ? names.get(p.unit_id) ?? null : null })),
+      };
     }
 
     case "doc-sources":

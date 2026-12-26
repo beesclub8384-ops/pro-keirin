@@ -330,3 +330,21 @@ export interface HqUnitEvent {
   verified: string;
   basis: string;
 }
+
+/** 절차·달력 표의 한 줄 (hq_patterns): 상대가 일하는 순서, 또는 해마다 오는 일 */
+export interface HqPattern {
+  id: number;
+  org: string;
+  unit_id: number | null;
+  /** 부서 이름 (API 가 붙여 준다) */
+  unit_name: string | null;
+  kind: "절차" | "해마다 오는 일";
+  title: string;
+  steps: string;
+  typical_days: number | null;
+  month_from: number | null;
+  month_to: number | null;
+  basis_events: number[];
+  confidence: "규정에 적힌 것" | "여러 번 본 것" | "한 번 본 것";
+  note: string | null;
+}

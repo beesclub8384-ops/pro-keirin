@@ -13,6 +13,7 @@ import {
 } from "@/lib/hq";
 import { FileBox, OpenOriginal, useFiles } from "./file-box";
 import { OrgUnits } from "./org-units";
+import { Patterns } from "./patterns";
 import { PublicDocs } from "./public-docs";
 
 /**
@@ -762,6 +763,7 @@ export default function HqPage() {
 
         <TabsContent value="org" className="space-y-4">
           <OrgUnits password={password} cases={data.cases} goCase={goCase} />
+          <Patterns password={password} />
           {TARGET_ORGS.map((org) => {
             const list = live.filter((e) => e.org === org).sort(byNewest);
             const promises = list.filter((e) => e.kind === "약속");
