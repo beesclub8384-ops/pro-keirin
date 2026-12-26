@@ -1,0 +1,50 @@
+name: HQ Backup (상황실 사본을 DB 바깥에)
+
+# 상황실(hq_) 표 사본을 하루 한 번 이 PC의 폴더에 남긴다.
+# DB 안 사본은 KST 04:30 에 만들어진다. 그 뒤인 KST 05:10 = UTC 20:10 에 건다.
+# PC 가 꺼져 있으면 켜질 때까지 기다렸다가 돈다 (GitHub 가 하루까지 기다려 준다).
+on:
+  schedule:
+    - cron: '10 20 * * *'
+  workflow_dispatch:
+
+# 밀린 실행이 겹쳐 돌지 않게 한다
+concurrency: hq-backup
+
+# self-hosted Windows 러너: PowerShell 스크립트 실행 정책 차단 회피 → cmd로 실행
+defaults:
+  run:
+    shell: cmd
+
+jobs:
+  backup:
+    runs-on: [self-hosted, Windows]
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+          # node_modules를 실행 사이에 남겨 둔다 (매번 재설치하면 15분 초과)
+          clean: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "true"
+        # package-lock.json이 지난 설치 때와 같으면 건너뛰고, 바뀌었을 때만 npm ci
+        run: fc /b package-lock.json node_modules\.ci-lock >nul 2>&1 || (npm ci && copy /y package-lock.json node_modules\.ci-lock)
+
+      # 저장 위치는 저장소 바깥이어야 한다 (스크립트가 저장소 안이면 멈춘다)
+      - name: Save copy outside the database
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          HQ_BACKUP_DIR: C:\Users\win10\hq-backup
+        run: npx tsx scripts/backup-hq.ts
