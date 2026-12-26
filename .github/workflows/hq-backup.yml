@@ -41,10 +41,11 @@ jobs:
         # package-lock.json이 지난 설치 때와 같으면 건너뛰고, 바뀌었을 때만 npm ci
         run: fc /b package-lock.json node_modules\.ci-lock >nul 2>&1 || (npm ci && copy /y package-lock.json node_modules\.ci-lock)
 
-      # 저장 위치는 저장소 바깥이어야 한다 (스크립트가 저장소 안이면 멈춘다)
+      # 저장 위치는 저장소 바깥이어야 한다 (스크립트가 저장소 안이면 멈춘다).
+      # 러너는 사용자 폴더(C:\Users\...)에 쓸 권한이 없어 러너 자신의 폴더 아래에 둔다.
       - name: Save copy outside the database
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          HQ_BACKUP_DIR: C:\Users\win10\hq-backup
+          HQ_BACKUP_DIR: ${{ runner.workspace }}\..\..\hq-backup
         run: npx tsx scripts/backup-hq.ts
