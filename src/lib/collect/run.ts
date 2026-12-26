@@ -20,6 +20,47 @@ function errText(e: unknown): string {
   return mask(`${err?.message ?? e}${err?.cause?.code ? ` (${err.cause.code})` : ""}`.replace(/\?[^\s)]*/g, "?…")).slice(0, 300);
 }
 
+/** 볼 것인지 가리고 전화·이메일을 지운다 */
+const finish = (src: Source, list: Doc[]) => list.map((d) => {
+  const { hit, words } = judge(src.scope, d.title, d.summary);
+  return { ext_id: d.ext_id, kind: d.kind, posted_on: d.posted_on, url: d.url, title: mask(d.title).slice(0, 500), summary: d.summary ? mask(src.scope === "speech" ? maskNames(d.summary) : d.summary).slice(0, 500) : null, hit, words };
+});
+
+/**
+ * 지난 자료 채우기. since 까지(whole 이면 끝까지) 거슬러 읽는다. 넓은 기관은 관계있는 것만 남긴다.
+ * 저장한 뒤 옛 자료 표시(backlog)를 따로 해야 아침 확인이 새 소식으로 보지 않는다.
+ */
+export async function readDeep(src: Source, since: string) {
+  const all = new Map<string, Doc>();
+  let dropped = 0, pages = 0;
+  for (let page = 1; page <= 500; page++) {
+    if (page > 1) await sleep(1200);
+    let p: Page | null = null;
+    for (let attempt = 1; !p; attempt++) {
+      try { p = await src.read(page, since, true); } catch (e) {
+        if (page > 1 && e instanceof NoRows) break;
+        if (e instanceof Blocked || attempt >= 3) throw e;
+        await sleep(5000 * attempt);
+      }
+    }
+    if (!p) break;
+    pages = page;
+    dropped += p.dropped;
+    const before = all.size;
+    p.docs.forEach((d) => { if (!all.has(d.ext_id)) all.set(d.ext_id, d); });
+    if (!p.more) break;
+    // 끝을 넘기면 마지막 쪽을 되풀이해 주는 누리집이 있다. 다만 둘째 쪽부터 그러면 쪽 넘김이 안 되는 것이다
+    if (p.docs.length > 0 && all.size === before) {
+      if (page === 2 && before >= 10) throw new Error("쪽 넘김이 되지 않습니다");
+      break;
+    }
+    const free = p.docs.filter((d) => !d.pinned && d.posted_on);
+    if (!src.whole && free.length > 0 && free.every((d) => d.posted_on! < since)) break;
+  }
+  const docs = finish(src, [...all.values()]).filter((d) => d.hit || !["other", "kspo"].includes(src.scope));
+  return { docs, dropped, gap: false, pages };
+}
+
 /** 한 자료원을 다 읽는다. 중간에 실패하면 아무것도 돌려주지 않아 다음번이 빠진 곳을 다시 찾는다 */
 export async function readSource(src: Source, since: string, known: (ids: string[]) => Promise<Set<string>>, first: boolean) {
   const all = new Map<string, Doc>();
@@ -51,14 +92,11 @@ export async function readSource(src: Source, since: string, known: (ids: string
   }
   const total = all.size + dropped;
   if (total > 0 && all.size / total < 0.9) throw new Error(`${total}줄 중 ${dropped}줄을 읽지 못했습니다. 화면 모양이 바뀌었을 수 있습니다`);
-  const docs = [...all.values()].map((d) => {
-    const { hit, words } = judge(src.scope, d.title, d.summary);
-    return { ext_id: d.ext_id, kind: d.kind, posted_on: d.posted_on, url: d.url, title: mask(d.title).slice(0, 500), summary: d.summary ? mask(src.scope === "speech" ? maskNames(d.summary) : d.summary).slice(0, 500) : null, hit, words };
-  });
+  const docs = finish(src, [...all.values()]);
   return { docs, dropped, gap };
 }
 
-export async function collect(sb: SupabaseClient | null, runner: Runner, only?: string[]): Promise<Outcome[]> {
+export async function collect(sb: SupabaseClient | null, runner: Runner, only?: string[], deepFrom?: string): Promise<Outcome[]> {
   const started = Date.now();
   const on = SOURCES.filter((s) => !s.needs || process.env[s.needs]); // 인증키가 없는 자료원은 쉰다
   const list = on.filter((s) => (!only?.length || only.includes(s.key)) && !(runner === "vercel" && s.pcOnly));
@@ -95,7 +133,7 @@ export async function collect(sb: SupabaseClient | null, runner: Runner, only?: 
     }
     try {
       if (blocked) throw new Blocked(`같은 누리집이 막혀 건너뜀 (${blocked})`);
-      if (Date.now() - started > BUDGET_MS) throw new Error("시간이 모자라 읽지 못했습니다");
+      if (!deepFrom && Date.now() - started > BUDGET_MS) throw new Error("시간이 모자라 읽지 못했습니다");
       const lastOk = past.find((c) => c.ok);
       const since = kst(Math.min(Date.now() - 30 * 86400_000, lastOk ? Date.parse(lastOk.checked_at) - 3 * 86400_000 : Infinity));
       const known = async (ids: string[]) => {
@@ -104,7 +142,7 @@ export async function collect(sb: SupabaseClient | null, runner: Runner, only?: 
         if (error) throw new Error(`지난 자료 확인 실패: ${error.message}`);
         return new Set(data.map((d) => d.ext_id as string));
       };
-      const r = await readSource(src, since, known, !lastOk);
+      const r = deepFrom ? await readDeep(src, deepFrom) : await readSource(src, since, known, !lastOk);
       Object.assign(o, { seen: r.docs.length, dropped: r.dropped, gap: r.gap });
       if (sb) {
         const { data, error } = await sb.rpc("hq_ingest", { p_source: src.key, p_runner: runner, p_docs: r.docs, p_gap: r.gap, p_dropped: r.dropped });

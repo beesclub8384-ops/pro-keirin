@@ -43,7 +43,10 @@ export interface Source {
   pcOnly?: boolean;
   /** 이 환경변수(인증키)가 있을 때만 읽는다 */
   needs?: string;
-  read(page: number, since: string): Promise<Page>;
+  /** 지난 자료를 채울 때 날짜와 상관없이 끝까지 읽는다 (양이 적고 우리 일과 가까운 곳) */
+  whole?: boolean;
+  /** deep: 지난 자료 채우기. 이때 since 는 거슬러 올라갈 날짜다 */
+  read(page: number, since: string, deep?: boolean): Promise<Page>;
 }
 
 export class Blocked extends Error {}
@@ -78,6 +81,8 @@ const postJson = async (url: string, body: unknown) =>
     headers: { "Content-Type": "application/json;charset=UTF-8", Accept: "application/json" },
     body: JSON.stringify(body),
   }));
+
+const form = (body: URLSearchParams): RequestInit => ({ method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: body.toString() });
 
 const clean = (s: string) => s.replace(/\s+/g, " ").trim();
 
@@ -164,7 +169,7 @@ interface AlioRes {
 
 const alio = (form: string, name: string, kind: string, scope: Scope, enfc = ""): Source => ({
   key: `alio-${form.toLowerCase()}`, org: KSPO, name: `${name} (알리오)`, scope,
-  url: "https://www.alio.go.kr/item/itemOrganList.do?apbaId=C0029", maxPages: 5,
+  url: "https://www.alio.go.kr/item/itemOrganList.do?apbaId=C0029", maxPages: 5, whole: true,
   read: async (pageNo) => parseAlio(await postJson("https://www.alio.go.kr/item/itemReportListSusi.json", {
     pageNo, apbaId: "C0029", apbaType: "A2003", reportFormRootNo: form, search_word: "", search_flag: "title", bid_type: "", enfc_istt: enfc,
   }), form, kind),
@@ -293,7 +298,7 @@ export const parseLepo = (html: string, board: string, kind: string) => readRows
   },
 );
 const lepo = (board: string, name: string, kind: string): Source => ({
-  key: `lepo-${board}`, org: LEPO, name, scope: "own", url: `https://www.lepopark.or.kr/post/${board}/`, pcOnly: true,
+  key: `lepo-${board}`, org: LEPO, name, scope: "own", url: `https://www.lepopark.or.kr/post/${board}/`, pcOnly: true, whole: true,
   read: async (page) => {
     const html = await request(`https://www.lepopark.or.kr/post/${board}/${page > 1 ? `?page=${page}` : ""}`);
     return { ...must(html, parseLepo(html, board, kind)), more: true };
@@ -339,7 +344,8 @@ const biscoContracts = (key: string, word: string): Source => {
 };
 const biscoBoard = (key: string, name: string, path: string, kind: string, scope: Scope = "other"): Source => {
   const url = `https://www.bisco.or.kr${path}`;
-  return { key, org: BISCO, name, scope, url, pcOnly: true, read: async () => { const h = await request(url); return must(h, parseBiscoBoard(h, url, kind)); } };
+  return { key, org: BISCO, name, scope, url, pcOnly: true, whole: scope === "always",
+    read: async (page) => { const h = await request(page > 1 ? `${url}?P=${page}` : url); return { ...must(h, parseBiscoBoard(h, url, kind)), more: true }; } };
 };
 
 export const parseMcst = (html: string, base: string, kind: string) => readRows(
@@ -360,7 +366,7 @@ export const parseMcst = (html: string, base: string, kind: string) => readRows(
 const mcst = (key: string, name: string, path: string, kind: string): Source => {
   const url = `https://www.mcst.go.kr${path}`;
   return { key: `mcst-${key}`, org: "문체부", name, scope: "other", url,
-    read: async () => { const h = await request(url); return must(h, parseMcst(h, url, kind)); } };
+    read: async (page) => { const h = await request(page > 1 ? `${url}?pCurrentPage=${page}` : url); return { ...must(h, parseMcst(h, url, kind)), more: true }; } };
 };
 
 export const parseNgcc = (html: string, base: string, kind: string, dateless: boolean) => readRows(
@@ -377,7 +383,11 @@ export const parseNgcc = (html: string, base: string, kind: string, dateless: bo
 const ngcc = (key: string, name: string, path: string, kind: string, scope: Scope, dateless = false): Source => {
   const url = `https://www.ngcc.go.kr${path}`;
   return { key: `ngcc-${key}`, org: "사행산업통합감독위원회", name, scope, url,
-    read: async () => { const h = await request(url); return must(h, parseNgcc(h, url, kind, dateless)); } };
+    whole: scope === "always",
+    read: async (page) => {
+      const h = await request(url, page > 1 ? form(new URLSearchParams({ pageIndex: String(page) })) : {});
+      return { ...must(h, parseNgcc(h, url, kind, dateless)), more: true };
+    } };
 };
 
 export const parseKcycle = (html: string, base: string, kind: string) => readRows(
@@ -394,7 +404,10 @@ export const parseKcycle = (html: string, base: string, kind: string) => readRow
 const kcycle = (key: string, name: string, path: string, kind: string): Source => {
   const url = `https://www.kcycle.or.kr${path}`;
   return { key: `kcycle-${key}`, org: KSPO, name, scope: "own", url,
-    read: async () => { const h = await request(url); return must(h, parseKcycle(h, url, kind)); } };
+    read: async (page) => {
+      const h = await request(url, page > 1 ? form(new URLSearchParams({ "pagination.currentPage": String(page) })) : {});
+      return { ...must(h, parseKcycle(h, url, kind)), more: true };
+    } };
 };
 
 export const parseCouncil = (html: string) => readRows(
@@ -408,14 +421,28 @@ export const parseCouncil = (html: string) => readRows(
       url: `https://council.changwon.go.kr/cms/mntsViewer.do?mntsId=${id}`, summary: clean(r.find(".keywordsubject").text()).slice(0, 160) };
   },
 );
+const COUNCIL = "https://council.changwon.go.kr";
 const council = (key: string, word: string): Source => ({
-  key, org: "창원시의회", name: `회의록 검색 「${word}」`, scope: "speech", url: "https://council.changwon.go.kr/",
-  read: async () => {
-    const h = await request("https://council.changwon.go.kr/svc/cms/mnts/MntsKeywordSearch.do", {
-      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ var01: "5", var02: "", var03: "", var04: "", var07: word }).toString(),
-    });
-    return must(h, parseCouncil(h));
+  key, org: "창원시의회", name: `회의록 검색 「${word}」`, scope: "speech", url: `${COUNCIL}/`,
+  // 의회 대수마다 따로 찾는다. 다음 쪽 주소에는 첫 화면이 준 번호가 들어 있어 화면에서 꺼내 쓴다
+  read: async (_page, _since, deep) => {
+    const all = new Map<string, Doc>();
+    let dropped = 0;
+    for (const term of deep ? ["5", "4", "3"] : ["5"]) {
+      let h = await request(`${COUNCIL}/svc/cms/mnts/MntsKeywordSearch.do`, form(new URLSearchParams({ var01: term, var02: "", var03: "", var04: "", var07: word })));
+      for (let page = 1; page <= 60; page++) {
+        const p = must(h, parseCouncil(h));
+        dropped += p.dropped;
+        p.docs.forEach((d) => all.set(d.ext_id, d));
+        const next = cheerio.load(h)(`a[href*='MntsKeywordList.do'][href*='pageNo=${page + 1}']`).toArray()
+          .map((el) => el.attribs.href).find((x) => new RegExp(`pageNo=${page + 1}(&|$)`).test(x));
+        if (!next) break;
+        await new Promise((r) => setTimeout(r, 1500));
+        h = await request(new URL(next, COUNCIL).toString());
+      }
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+    return { docs: [...all.values()], dropped };
   },
 });
 
@@ -483,10 +510,11 @@ const COMMITTEE = "문화체육관광위원회";
 const minutes: Source = {
   key: "assembly-minutes", org: "국회", name: "문화체육관광위원회 회의록 (열린국회정보)", scope: "other", url: "https://open.assembly.go.kr/", needs: ASSEMBLY_KEY,
   // 회의록은 늦게 올라온다. 이번 달과 지난 두 달을 매번 다시 읽는다
-  read: async () => {
+  read: async (_page, since, deep) => {
     const rows: AssemblyRow[] = [];
-    for (let back = 0; back < 3; back++) {
-      const d = new Date(Date.now() + 9 * 3600_000);
+    const d = new Date(Date.now() + 9 * 3600_000);
+    const months = deep ? (d.getUTCFullYear() - Number(since.slice(0, 4))) * 12 + d.getUTCMonth() + 2 - Number(since.slice(5, 7)) : 3;
+    for (let back = 0; back < months; back++) {
       const month = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - back, 1)).toISOString().slice(0, 7);
       rows.push(...await assembly("ncwgseseafwbuheph", { DAE_NUM: String(assemblyAge()), CONF_DATE: month, COMM_NAME: COMMITTEE }));
     }
@@ -497,7 +525,6 @@ const minutes: Source = {
 // ------------------------------------------------------------------ 노동위원회
 
 const NLRC = "https://nlrc.go.kr/nlrc/mainCase";
-const form = (body: URLSearchParams): RequestInit => ({ method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: body.toString() });
 /** 판정·결정요지 검색. 여섯 구분마다 '총 N건'을 보여 주므로 받은 줄 수와 맞춰 본다 */
 export function parseNlrcSearch(html: string): Page {
   const page = readRows(
@@ -608,18 +635,18 @@ const CLIK_WORDS = ["경륜장", "스포원", "레포츠파크", "경륜"];
 const clik = (key: string, org: string, code: string): Source => ({
   key, org, name: "회의록 (국회도서관 지방의정포털)", scope: "speech", url: `${CLIK}/`,
   // 회의가 끝나고 한 달 넘게 지나 실리기도 한다. 아는 글에서 멈추지 않고 최근 넉 달을 매번 다시 본다
-  read: async () => {
-    const from = new Date(Date.now() - 120 * 86400_000).toISOString().slice(0, 10);
+  read: async (_page, since, deep) => {
+    const from = deep ? since : new Date(Date.now() - 120 * 86400_000).toISOString().slice(0, 10);
     const all = new Map<string, Doc>();
     let dropped = 0;
     for (const word of CLIK_WORDS) {
-      for (let page = 1; page <= 4; page++) {
+      for (let page = 1; page <= (deep ? 40 : 4); page++) {
         const p = parseClik(await request(`${CLIK}/potal/search/searchList.do?${new URLSearchParams({ collection: "minutes", searchSelect: "Y", searchGubun: "pi",
           sort: "MTG_DE/DESC", pageSize: "10", pageIndex: String(page), query: word, piSearch: `PQ@@MULTI_RASMBLY_ID@@${code}` })}`));
         dropped += p.dropped;
         for (const d of p.docs) if (!all.get(d.ext_id)?.summary) all.set(d.ext_id, d);
         await new Promise((r) => setTimeout(r, 1000));
-        if (!p.more || p.docs.some((d) => d.posted_on! < from)) break;
+        if (!p.more || p.docs.length === 0 || p.docs.some((d) => d.posted_on! < from)) break;
       }
     }
     return { docs: [...all.values()], dropped };
@@ -740,12 +767,14 @@ export function cleaneyeDoc(what: keyof typeof CLEANEYE, r: Item): Doc | null {
 }
 const cleaneye = (key: string, org: string, ent: string, sido: string, what: keyof typeof CLEANEYE, scope: Scope): Source => ({
   key: `ce-${key}-${what}`, org, name: `${CLEANEYE[what].name} (클린아이 공시)`, scope, url: "https://www.data.go.kr/", needs: DATA_KEY, pcOnly: true,
-  read: async () => {
+  read: async (_page, since, deep) => {
     const year = new Date(Date.now() + 9 * 3600_000).getUTCFullYear();
+    // 연초에는 올해 자료가 거의 없어 지난해도 늘 함께 본다
+    const years = Array.from({ length: deep ? year - Number(since.slice(0, 4)) + 1 : 2 }, (_, i) => year - i);
     const all = new Map<string, Doc>();
     let dropped = 0, others = 0;
     for (const path of CLEANEYE[what].paths) {
-      for (const y of [year, year - 1]) { // 연초에는 올해 자료가 거의 없다
+      for (const y of years) {
         const items = cleaneyeItems(await dataGo(`B551982/${path}`, { pageNo: "1", numOfRows: "900", ac_year: String(y), acYear: String(y), from_month: "01", to_month: "12", sidoCd: sido, type: "xml" }), 900);
         others += items.length;
         for (const r of items.filter((i) => i.ENT_NAME === ent)) {
