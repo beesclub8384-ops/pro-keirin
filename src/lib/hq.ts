@@ -64,6 +64,14 @@ export interface HqForecast {
   result: string | null;
   result_note: string | null;
   created_at: string;
+  /** 근거가 된 기록 번호 */
+  basis_events?: number[];
+  /** 기댄 절차·달력 표 번호 */
+  basis_patterns?: number[];
+  /** 새 기록을 보고 다시 본 가능성. 처음 적은 level 은 채점을 위해 그대로 둔다 */
+  revised_level?: string | null;
+  revised_note?: string | null;
+  revised_on?: string | null;
 }
 
 export interface HqOption {

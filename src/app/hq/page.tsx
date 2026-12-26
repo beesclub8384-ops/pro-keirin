@@ -295,6 +295,9 @@ function ForecastItem({ f, data, today, act }: { f: HqForecast; data: HqData; to
       <p className="text-base font-semibold break-keep">{f.statement}</p>
       <div className="flex flex-wrap items-center gap-1.5 text-sm">
         <span>가능성 <b>{f.level}</b></span>
+        {f.revised_level && f.revised_level !== f.level && (
+          <span className="rounded bg-primary px-1.5 py-0.5 font-medium text-primary-foreground">다시 보니 {f.revised_level}</span>
+        )}
         {f.result && <Tag>{f.result}</Tag>}
         <span className={due ? "font-semibold text-destructive" : "text-muted-foreground"}>
           채점일 {fmtDate(f.judge_on)}{!f.result && ` (${dday(f.judge_on, today)})`}
@@ -305,6 +308,15 @@ function ForecastItem({ f, data, today, act }: { f: HqForecast; data: HqData; to
         <dt className="text-muted-foreground">다른 가능성</dt><dd>{f.alternative}</dd>
         <dt className="text-muted-foreground">틀린 것</dt><dd>{f.wrong_if}</dd>
         {f.result_note && <><dt className="text-muted-foreground">채점 메모</dt><dd>{f.result_note}</dd></>}
+        {f.revised_note && (
+          <>
+            <dt className="text-muted-foreground">다시 본 내용{f.revised_on && ` (${fmtDate(f.revised_on)})`}</dt>
+            <dd>{f.revised_level && f.revised_level === f.level ? `가능성은 그대로 ${f.level}. ` : ""}{f.revised_note}</dd>
+          </>
+        )}
+        {(f.basis_events?.length ?? 0) > 0 && (
+          <><dt className="text-muted-foreground">근거 기록</dt><dd>{f.basis_events!.map((id) => `${id}번`).join(", ")}</dd></>
+        )}
       </dl>
       <p className="text-xs text-muted-foreground">
         {data.cases.find((c) => c.id === f.case_id)?.title}, {fmtDate(todayKst(new Date(f.created_at)))} 작성. 원문은 고칠 수 없습니다
