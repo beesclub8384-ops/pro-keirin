@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { judge, mask, maskNames } from "../src/lib/collect/relevance";
 import { readSource } from "../src/lib/collect/run";
 import {
-  BANNED, MANUAL, SOURCES, assemblyAge, assemblyRows, parseChangwonCity, parseClik, parseGwangmyeong, parseGyeongnam, parseMinutes, parseAlio, parseBills, parseBiscoBoard, parseBiscoContracts, parseCouncil, parseG2b, parseKcycle,
+  BANNED, MANUAL, SOURCES, assemblyAge, assemblyRows, parseChangwonCity, parseClik, parseGwangmyeong, parseGyeongnam, parseMinutes, parseAlio, parseAlioFixed, parseBills, parseBiscoBoard, parseBiscoContracts, parseCouncil, parseG2b, parseKcycle,
   parseKoreaPress, parseLepo, parseMcst, parseNgcc, parseNlrcMain, parseNlrcSearch, toDate, type Page, type Source,
 } from "../src/lib/collect/sources";
 
@@ -25,6 +25,20 @@ const tests: [string, () => void | Promise<void>][] = [
     assert.throws(() => parseAlio({ status: "success", data: { page, result: [] } }, "21026", "노사"));
     assert.throws(() => parseAlio({ status: "fail" }, "21026", "노사"));
     assert.equal(parseAlio({ status: "success", data: { page: { totalCount: 0 }, result: [] } }, "x", "노사").emptyOk, true);
+  }],
+  ["ALIO 정기공시", () => {
+    const one = (disclosureNo: string | null) => ({ status: "success", data: { organList: [{ apbaId: "C0029", critYyyy: "2026", quartNa: "3분기", disclosureNo }] } });
+    const p = parseAlioFixed(one("2026101403254320"), "21303", "소송 및 소송대리인 현황");
+    assert.deepEqual([p.docs[0].title, p.docs[0].posted_on], ["소송 및 소송대리인 현황 (2026년 3분기)", "2026-10-14"]);
+    assert.equal(parseAlioFixed(one(null), "21304", "x").docs.length, 0); // 아직 안 낸 분기
+    assert.throws(() => parseAlioFixed({ status: "fail" }, "21303", "x"));
+  }],
+  ["공단 본부 계약 거르기", () => {
+    for (const t of ["[계약현황] 기능개혁 이행방안 수립 용역", "[계약현황] 2027년 공단본부 노무관리 용역", "[계약현황] 심판사건(2026부해0000) 대응 용역",
+      "[입찰공고] 경정 경주수면 탐지시스템", "[계약현황] 돔구장 건립 기본구상 용역"]) assert.ok(judge("kspo", t).hit, `놓침: ${t}`);
+    for (const t of ["[계약현황] 올림픽공원 조경수 정비공사", "[대금지급] 기능개혁 이행방안 수립 용역", "[계약현황] 종무식 대행 용역", "[계약현황] 홍보물품 구매",
+      "[계약현황] 스포츠산업 지원사업 통합 만족도 조사"]) assert.ok(!judge("kspo", t).hit, `잘못 통과: ${t}`);
+    assert.ok(judge("other", "제2차 공공기관 지방이전 계획 발표").hit);
   }],
   ["나라장터", () => {
     const p = parseG2b({ dlSetParamM: { totalSize: 2 }, dlTotalSrchL: [

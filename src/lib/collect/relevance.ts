@@ -2,7 +2,8 @@
  * 공공자료 1차 거르기. 제목에 걸린 낱말로 '볼 만한 것'인지만 표시한다. 버리지는 않는다(전부 저장).
  * ⚠️ 저장소가 public 이다. 일반 낱말만 넣고 사건·사람 이름은 넣지 말 것.
  */
-const A = ["경륜", "경정총괄", "스피돔", "스포원", "창원레포츠파크", "사행산업", "벨로드롬", "국민체육진흥법", "국민체육진흥공단"];
+const A = ["경륜", "경정총괄", "스피돔", "스포원", "창원레포츠파크", "사행산업", "벨로드롬", "국민체육진흥법", "국민체육진흥공단",
+  "체육공단", "국민체육진흥기금", "한국체육산업개발", "공공기관지방이전", "공공기관이전", "공공기관기능개혁"];
 const B = [
   "상금", "수당", "퇴직금", "연금보험", "선수보험", "매출", "적자", "예산", "결산", "레저세",
   "경주개최", "개최계획", "경주시간", "시간표", "편성", "주선", "출전", "등급심사", "등급조정", "후보생",
@@ -16,6 +17,11 @@ const X = [
   "탁구", "배드민턴", "수영", "헬스", "주차장", "체험", "전시회", "공연", "판정결과", "대진방식", "출주표", "프로필",
   "훈련지변경", "홈페이지", "사칭", "채용", "선물", "간식", "고객감사", "나눔데이",
 ];
+/** 공단 본부의 계약은 한 달에 수백 건이다. 조직·노사·소송·경영과 관계있는 것만 '볼 만한 것'으로 표시한다 */
+const KSPO = ["기능개혁", "지방이전", "청사이전", "통합방안", "조직", "인력", "직무", "노무", "노사", "노동", "심판사건", "소송", "법률",
+  "중장기", "경영전략", "경영목표", "성과평가", "컨설팅", "내부통제", "감사전략", "경정", "선수", "의무실", "식당", "숙소", "훈련", "돔구장", "발매"];
+/** 같은 계약의 뒷단계라 계약 때 이미 봤다 */
+const KSPO_X = ["대금지급", "납품요청", "납품요구", "검사검수"];
 /** 의회 발언의 '경륜'은 연륜이라는 뜻일 때가 있다. 이 낱말이 함께 있어야 우리 경륜으로 본다 */
 const KEIRIN = ["레포츠파크", "스포원", "경륜장", "경륜공단", "경륜사업", "경륜운영", "경륜특별회계", "경륜선수", "경륜경정", "경륜본부", "특별회계"];
 
@@ -26,8 +32,8 @@ const flat = (s: string) => s.replace(/[\s·ㆍ.,()[\]「」]/g, "").replaceAll(
 const found = (s: string, words: string[]) => words.filter((w) => s.includes(w));
 
 /** always: 언제나 볼 것 / own: 기관 자체가 경륜인 곳 / other: 넓은 기관 / speech: 회의 발언 검색 */
-/** labor: 다른 회사의 노동 판정. 노조와 교섭에 관한 것만 볼 것 */
-export type Scope = "always" | "own" | "other" | "speech" | "labor";
+/** labor: 다른 회사의 노동 판정. 노조와 교섭에 관한 것만 볼 것 / kspo: 공단 본부의 계약 */
+export type Scope = "always" | "own" | "other" | "speech" | "labor" | "kspo";
 
 export function judge(scope: Scope, title: string, summary = ""): { hit: boolean; words: string[] } {
   const t = flat(title);
@@ -41,6 +47,10 @@ export function judge(scope: Scope, title: string, summary = ""): { hit: boolean
   }
   const a = found(t, A);
   const b = found(t, B);
+  if (scope === "kspo") {
+    const words = [...new Set([...a, ...b, ...found(t, KSPO)])];
+    return { hit: words.length > 0 && found(t, [...X, ...KSPO_X]).length === 0, words };
+  }
   const words = [...a, ...b];
   if (scope === "always") return { hit: true, words };
   if (scope === "other" && a.length === 0) return { hit: false, words };
