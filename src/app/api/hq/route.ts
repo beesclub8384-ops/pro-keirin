@@ -3,7 +3,7 @@ import { createAdminClient, fetchAllRows } from "@/lib/supabase";
 import {
   CASE_STATUS, DOC_ORG, DOC_PAGE, DOC_VIEWS, KINDS, LABELS, LEVELS, ORGS, OUTCOMES, RESULTS, TIERS, VERIFIED, WATCH_RESULTS,
   snoozeDate, todayKst,
-  type HqAudit, type HqCase, type HqDoc, type HqEvent, type HqForecast, type HqInbox, type HqOption, type HqRun, type HqSource, type HqWatch,
+  type HqAudit, type HqCase, type HqDoc, type HqEvent, type HqForecast, type HqInbox, type HqOption, type HqRun, type HqSource, type HqUnit, type HqUnitEvent, type HqWatch,
 } from "@/lib/hq";
 
 /**
@@ -295,6 +295,41 @@ async function run(b: Body): Promise<unknown> {
         last_note: optText(b, "note", 500),
         ...(result === "확인 못 함" ? {} : { last_ok_on: today }),
       });
+    }
+
+    // 기관·부서 표와 부서마다 이어진 기록 수. 무효로 돌린 기록과 무효로 돌린 연결은 세지 않는다
+    case "units": {
+      const [units, links, events] = await Promise.all([
+        all<Omit<HqUnit, "n" | "sure">>("hq_units", "id, org, name, parent_id, kind, role_note, basis"),
+        all<{ unit_id: number; event_id: number; basis: string; voided_at: string | null }>("hq_event_units", "id, unit_id, event_id, basis, voided_at"),
+        all<{ id: number; voided_at: string | null }>("hq_events", "id, voided_at"),
+      ]);
+      const liveEvents = new Set(events.filter((e) => !e.voided_at).map((e) => e.id));
+      const count = new Map<number, { n: number; sure: number }>();
+      for (const l of links) {
+        if (l.voided_at || !liveEvents.has(l.event_id)) continue;
+        const c = count.get(l.unit_id) ?? { n: 0, sure: 0 };
+        c.n += 1;
+        if (l.basis !== "기본값") c.sure += 1;
+        count.set(l.unit_id, c);
+      }
+      return { units: units.map((u) => ({ ...u, ...(count.get(u.id) ?? { n: 0, sure: 0 }) })) };
+    }
+
+    // 부서 하나에 이어진 기록. 1000건이 넘으면 잘린다는 것을 화면에 알린다
+    case "unit-events": {
+      const LIMIT = 1000;
+      const { data, error } = await sb.from("hq_event_units")
+        .select("basis, hq_events!inner(id, case_id, org, kind, happened_on, body, label, verified, voided_at)")
+        .eq("unit_id", idOf(b)).is("voided_at", null).is("hq_events.voided_at", null).order("id").limit(LIMIT);
+      if (error) throw new Error(error.message);
+      type Row = { basis: string; hq_events: Omit<HqUnitEvent, "basis"> & { voided_at: string | null } };
+      const list: HqUnitEvent[] = (data as unknown as Row[]).map(({ basis, hq_events: e }) => ({
+        id: e.id, case_id: e.case_id, org: e.org, kind: e.kind, happened_on: e.happened_on,
+        body: e.body, label: e.label, verified: e.verified, basis,
+      }));
+      list.sort((x, y) => (y.happened_on ?? "").localeCompare(x.happened_on ?? "") || y.id - x.id);
+      return { events: list, cut: data.length >= LIMIT };
     }
 
     case "doc-sources":

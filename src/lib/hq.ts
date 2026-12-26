@@ -304,3 +304,29 @@ export const DOC_ORG: Record<string, (typeof ORGS)[number]> = {
   부산시설공단: "부산",
   문체부: "문체부",
 };
+
+/** 기관·부서 표의 한 줄 (hq_units). n 은 이어진 기록 수, sure 는 기본값이 아닌 까닭으로 이어진 수 */
+export interface HqUnit {
+  id: number;
+  org: string;
+  name: string;
+  parent_id: number | null;
+  kind: string;
+  role_note: string | null;
+  basis: string;
+  n: number;
+  sure: number;
+}
+
+/** 부서에 이어진 기록 한 건. basis 는 왜 이 부서에 이었는지 */
+export interface HqUnitEvent {
+  id: number;
+  case_id: number | null;
+  org: string;
+  kind: string;
+  happened_on: string | null;
+  body: string;
+  label: string;
+  verified: string;
+  basis: string;
+}

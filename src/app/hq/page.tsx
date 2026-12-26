@@ -12,6 +12,7 @@ import {
   type HqData, type HqEvent, type HqForecast, type HqOption, type HqSignal, type HqSignalData, type HqWatch,
 } from "@/lib/hq";
 import { FileBox, OpenOriginal, useFiles } from "./file-box";
+import { OrgUnits } from "./org-units";
 import { PublicDocs } from "./public-docs";
 
 /**
@@ -760,6 +761,7 @@ export default function HqPage() {
         </TabsContent>
 
         <TabsContent value="org" className="space-y-4">
+          <OrgUnits password={password} cases={data.cases} goCase={goCase} />
           {TARGET_ORGS.map((org) => {
             const list = live.filter((e) => e.org === org).sort(byNewest);
             const promises = list.filter((e) => e.kind === "약속");
