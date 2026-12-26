@@ -356,3 +356,13 @@ export interface HqPattern {
   confidence: "규정에 적힌 것" | "여러 번 본 것" | "한 번 본 것";
   note: string | null;
 }
+
+/** 승인 단계표의 한 줄 (hq_rules): AI 가 묻지 않고 하는 일, 승인 뒤에 하는 일, 하지 않는 일 */
+export interface HqRule {
+  id: number;
+  level: "자동" | "승인 뒤" | "하지 않음";
+  action: string;
+  example: string | null;
+  decided_by: "태양" | "Claude 제안";
+  basis: string;
+}

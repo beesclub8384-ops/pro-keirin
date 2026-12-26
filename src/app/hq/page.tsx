@@ -14,6 +14,7 @@ import {
 import { FileBox, OpenOriginal, useFiles } from "./file-box";
 import { OrgUnits } from "./org-units";
 import { Patterns } from "./patterns";
+import { Rules } from "./rules";
 import { PublicDocs } from "./public-docs";
 
 /**
@@ -738,6 +739,7 @@ export default function HqPage() {
               </ul>
             )}
           </Section>
+          <Rules password={password} />
         </TabsContent>
 
         <TabsContent value="case" className="space-y-4">

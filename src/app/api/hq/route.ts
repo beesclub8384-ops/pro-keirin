@@ -3,7 +3,7 @@ import { createAdminClient, fetchAllRows } from "@/lib/supabase";
 import {
   CASE_STATUS, DOC_ORG, DOC_PAGE, DOC_VIEWS, KINDS, LABELS, LEVELS, ORGS, OUTCOMES, RESULTS, TIERS, VERIFIED, WATCH_RESULTS,
   snoozeDate, todayKst,
-  type HqAudit, type HqCase, type HqDoc, type HqEvent, type HqForecast, type HqInbox, type HqOption, type HqPattern, type HqRun, type HqSource, type HqUnit, type HqUnitEvent, type HqWatch,
+  type HqAudit, type HqCase, type HqDoc, type HqEvent, type HqForecast, type HqInbox, type HqOption, type HqPattern, type HqRule, type HqRun, type HqSource, type HqUnit, type HqUnitEvent, type HqWatch,
 } from "@/lib/hq";
 
 /**
@@ -342,6 +342,12 @@ async function run(b: Body): Promise<unknown> {
       return {
         patterns: patterns.filter((p) => !p.voided_at).map((p) => ({ ...p, unit_name: p.unit_id ? names.get(p.unit_id) ?? null : null })),
       };
+    }
+
+    // 승인 단계표. 화면에서는 보기만 한다 (고치는 것은 사무국장이 말로 정한 뒤 DB 에서 한다)
+    case "rules": {
+      const rules = await all<HqRule & { voided_at: string | null }>("hq_rules");
+      return { rules: rules.filter((r) => !r.voided_at) };
     }
 
     case "doc-sources":
