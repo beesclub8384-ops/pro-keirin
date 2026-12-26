@@ -22,7 +22,7 @@ function show(name: string, r: { status: number; body: string }) {
 }
 async function main() {
   if (!KEY) throw new Error("키 없음");
-  const sido = await get("B551982/openApiSidoCd3/openXmlSidoCd2", { pageNo: "1", numOfRows: "50", type: "xml" });
+  const sido = await get("B551982/openApiSidoCd3/openXmlSidoCd2", { acYear: "2025", ac_year: "2025", pageNo: "1", numOfRows: "50", type: "xml" });
   console.log("시도", sido.status, sido.body.replace(/\s+/g, " ").slice(0, 2500));
   const $ = cheerio.load(sido.body, { xml: true });
   const code: Record<string, string> = {};
@@ -30,13 +30,14 @@ async function main() {
   console.log("코드", JSON.stringify(code));
   for (const [n, c] of Object.entries(code)) for (const [name, p] of [["의사록", "openApiAssemblyAgenda3/openXmlAssemblyAgenda2"], ["정관내규", "openApiConsInnerRule3/openXmlConsInnerRule2"], ["고시공고", "openApiAnnGuide3/openXmlAnnGuide2"], ["협약", "openApiWorkUnionInfo3/openXmlWorkUnionInfo2"], ["복수노조", "openApiMultiWorkUnionInfo3/openXmlMultiWorkUnionInfo2"], ["노조현황", "openApiWorkUnionStatus3/openXmlWorkUnionStatus2"], ["소송", "openApiMajorSuitStatus3/openXmlMajorSuitStatus2"]] as const)
     for (const y of ["2026", "2025"]) {
-      try { show(`${n} ${name} ${y}`, await get("B551982/" + p, { pageNo: "1", numOfRows: "300", ac_year: y, from_month: "01", to_month: "12", sidoCd: c, type: "xml" })); } catch (e) { console.log(n, name, y, "실패", (e as Error).message); }
+      try { show(`${n} ${name} ${y}`, await get("B551982/" + p, { pageNo: "1", numOfRows: "300", ac_year: y, acYear: y, from_month: "01", to_month: "12", sidoCd: c, type: "xml" })); } catch (e) { console.log(n, name, y, "실패", (e as Error).message); }
       await new Promise((r) => setTimeout(r, 700));
     }
-  for (const d of ["20261224", "2026-12-24", ""]) {
-    const r = await get("6260000/SaeolAncmntInfoService/getSaeolAncmntInfo", { pageNo: "1", numOfRows: "100", resultType: "json", ...(d ? { pbltnYmd: d } : {}) });
-    console.log(`\n== 부산 고시 날짜 ${d || "없음"} HTTP ${r.status} 길이 ${r.body.length}`);
-    try { const j = JSON.parse(r.body); const b = j.response?.body ?? j; const it = [b.items?.item ?? b.items ?? []].flat(); console.log("결과", JSON.stringify(j.response?.header ?? {}), "총", b.totalCount, "받음", it.length, "첫 줄", JSON.stringify({ ...it[0], ttlNm: undefined }), "마지막 줄", JSON.stringify({ ...it.at(-1), ttlNm: undefined })); } catch { console.log(r.body.slice(0, 300)); }
+  for (const page of ["1", "2"]) {
+    const r = await get("6260000/SaeolAncmntInfoService/getSaeolAncmntInfo", { pageNo: page, numOfRows: "1000", resultType: "json" });
+    const j = JSON.parse(r.body); const b = j.response?.body ?? j; const it = [b.items?.item ?? b.items ?? b.item ?? []].flat() as Record<string, string>[];
+    const day = it.map((x) => x.pbltnYmd).sort(); const no = new Set(it.map((x) => x.mngNo));
+    console.log(`\n== 부산 ${page}쪽 받음 ${it.length} 날짜 ${day[0]}~${day.at(-1)} 고유번호 ${no.size} 맨위칸 ${Object.keys(j)} 관련 ${it.filter((x) => /경륜|스포원|벨로드롬|부산시설공단|금정체육공원/.test(x.ttlNm)).map((x) => x.pbltnYmd + x.tkcgDeptNm)} 순서 ${it.slice(0, 5).map((x) => x.pbltnYmd)} .. ${it.slice(-3).map((x) => x.pbltnYmd)}`);
   }
 }
 main().catch((e) => { console.error((e as Error).message); process.exit(1); });
