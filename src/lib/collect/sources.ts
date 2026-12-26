@@ -164,6 +164,53 @@ const alio = (form: string, name: string, kind: string, scope: Scope, enfc = "")
   }), form, kind),
 });
 
+/** 정기공시. 분기마다 서식 번호가 다르고, 고쳐 내면 공시번호가 새로 붙는다. 공시번호 앞 8자리가 올린 날이다 */
+interface AlioFixedRes { status?: string; data?: { organList?: { apbaId?: string; critYyyy?: string; quartNa?: string; disclosureNo?: string | null }[] } }
+
+export function parseAlioFixed(json: AlioFixedRes, form: string, name: string): Page {
+  const list = json?.data?.organList;
+  if (json?.status !== "success" || !Array.isArray(list)) throw new Error("응답 모양이 다릅니다");
+  const r = list.find((x) => x.apbaId === "C0029");
+  if (!r?.disclosureNo) return { docs: [], dropped: 0, emptyOk: true }; // 아직 안 낸 분기
+  const posted_on = toDate(r.disclosureNo);
+  if (!posted_on) return { docs: [], dropped: 1 };
+  return { docs: [{
+    ext_id: `${form}|${r.disclosureNo}`, kind: "공시", title: `${name} (${r.critYyyy ?? ""}년 ${r.quartNa ?? ""})`, posted_on,
+    url: `https://www.alio.go.kr/item/itemReport.do?seq=${r.disclosureNo}&disclosureNo=${r.disclosureNo}`,
+  }], dropped: 0 };
+}
+
+const FIXED: [string, string[]][] = [
+  ["소송 및 소송대리인 현황", ["21301", "21302", "21303", "21304"]],
+  ["고문변호사 및 법률자문 현황", ["21311", "21312", "21313", "21314"]],
+  ["징계처분 결과", ["21211", "21212", "21213", "21214"]],
+  ["노동조합 가입정보", ["21021", "21022", "21023", "21024"]],
+  ["임직원 수", ["20201", "20202", "20203", "20204"]],
+  ["요약 손익계산서", ["31301", "31303"]],
+  ["수입·지출 현황", ["31401"]],
+  ["주요사업", ["31501"]],
+  ["중장기 재무관리계획", ["32603"]],
+  ["경영평가 조치계획", ["42703", "42704"]],
+];
+const alioFixed: Source = {
+  key: "alio-fixed", org: KSPO, name: "정기공시: 소송, 징계, 노조, 인력, 손익 등 (알리오)", scope: "always",
+  url: "https://www.alio.go.kr/item/itemOrganList.do?apbaId=C0029", maxPages: 1,
+  read: async () => {
+    const all: Page = { docs: [], dropped: 0 };
+    for (const [name, forms] of FIXED) {
+      for (const form of forms) {
+        const p = parseAlioFixed(await postJson("https://www.alio.go.kr/item/itemOrganListJung.json", {
+          apbaType: [], jidtDptm: [], area: [], apbaId: "C0029", reportFormRootNo: form, quart: "",
+        }), form, name);
+        all.docs.push(...p.docs);
+        all.dropped += p.dropped;
+        await new Promise((r) => setTimeout(r, 700));
+      }
+    }
+    return all;
+  },
+};
+
 // ------------------------------------------------------------------ 나라장터
 
 const G2B_ORDER = "https://www.g2b.go.kr/fi/fiu/fiua/UntySrch/srchTotal.do";
@@ -217,6 +264,15 @@ const g2b = (key: string, org: string, name: string, scope: Scope, bizNm: string
     } }), page, size);
   },
 });
+
+/** 총괄본부 계약 가운데 제목에 「경륜」이 있는 것은 g2b-keirin 이 이미 모은다. 겹치지 않게 나머지만 담는다 */
+const g2bKcycle: Source = (() => {
+  const src = g2b("g2b-kcycle", KSPO, "경륜경정총괄본부 그 밖의 입찰·계약 (나라장터)", "kspo", "", "IN0100000028575");
+  return { ...src, read: async (page: number, since: string) => {
+    const p = await src.read(page, since);
+    return { ...p, docs: p.docs.filter((d) => !d.title.includes("경륜")), emptyOk: true };
+  } };
+})();
 
 // ------------------------------------------------------------------ 게시판들
 
@@ -363,12 +419,25 @@ export const SOURCES: Source[] = [
   alio("21027", "임금협약", "노사", "always"),
   alio("21028", "노사협의회", "노사", "always"),
   alio("43005", "이사회 회의록", "이사회", "always"),
-  alio("21110", "내부규정", "규정", "other"),
+  alio("21110", "내부규정", "규정", "always"),
   alio("43006", "감사결과", "감사", "always"),
   alio("B1210", "국회 지적사항", "감사", "always"),
   alio("B1220-P2200", "감사원 지적사항", "감사", "always", "P2200"),
   alio("B1220-P2300", "문체부 지적사항", "감사", "always", "P2300"),
-  alio("B1260", "연구용역 보고서", "연구", "other"),
+  alio("B1260", "연구용역 보고서", "연구", "always"),
+  // 공단 전체 (2026-12-26 태양 결정: 경륜 부서만이 아니라 공단 본부도 지켜본다)
+  alio("63795", "단체협약상 별도 합의사항", "노사", "always"),
+  alio("63796", "단체협약 외 별도 합의사항", "노사", "always"),
+  alio("63787", "근로시간면제 등 제도운영", "노사", "always"),
+  alio("20305", "임원현황", "인사", "always"),
+  alio("B1010", "임원 모집공고", "인사", "always"),
+  alio("43009", "비상임이사 활동내용", "이사회", "always"),
+  alio("B1230", "경영실적 평가결과", "평가", "always"),
+  alio("B1300", "기관장 평가결과", "평가", "always"),
+  alio("32135", "경영상 부담이 될 사항", "공시", "always"),
+  alioFixed,
+  { ...g2b("g2b-kspo", KSPO, "공단 본부 입찰·계약 (나라장터)", "kspo", "", "B551014 IN0100000040924"), maxPages: 5 },
+  g2bKcycle,
   g2b("g2b-keirin", "나라장터", "모든 기관의 「경륜」 입찰·계약", "always", "경륜"),
   g2b("g2b-lepo", LEPO, "입찰·계약 (나라장터)", "own", "", "IN0100000104368 B554413"),
   lepo("open", "정보공개 (이사회·감사·수의계약)", "이사회"),
