@@ -59,6 +59,7 @@ jobs:
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          DATA_GO_KR_API_KEY: ${{ secrets.DATA_GO_KR_API_KEY }}
           DOCS_ARGS: ${{ inputs.docs_args }}
         run: npx tsx scripts/fetch-hq-docs.ts %DOCS_ARGS%
 

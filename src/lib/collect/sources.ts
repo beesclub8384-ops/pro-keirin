@@ -685,6 +685,103 @@ const gyeongnam = (key: string, name: string, query: string, kind: string): Sour
     read: async (page) => { const h = await request(page > 1 ? `${url}&startPage=${page}` : url); return { ...must(h, parseGyeongnam(h, url, kind)), more: true }; } };
 };
 
+// ------------------------------------------------------------------ 공공데이터포털 (클린아이 경영공시, 부산시 고시·공고)
+
+/** 같은 계정으로 활용신청을 해 둔 자료만 열린다. 키는 GitHub 에 있어 사무실 PC 가 읽는다 */
+export const DATA_KEY = "DATA_GO_KR_API_KEY";
+const dataGo = (path: string, q: Record<string, string>) => {
+  const key = process.env[DATA_KEY] ?? "";
+  return request(`https://apis.data.go.kr/${path}?serviceKey=${key.includes("%") ? key : encodeURIComponent(key)}&${new URLSearchParams(q)}`);
+};
+type Item = Record<string, string>;
+/** 0 은 정상, 3 은 자료 없음. 나머지(키 오류·점검)는 실패로 돌린다 */
+export function cleaneyeItems(xml: string, size: number): Item[] {
+  const $ = cheerio.load(xml, { xml: true });
+  const code = $("resultCode, returnReasonCode").first().text().trim();
+  if (code === "3") return [];
+  if (code !== "0") throw new Error(`공공데이터포털 응답 ${code || "모양이 다름"}`);
+  const items = $("items > item").toArray().map((el) => Object.fromEntries($(el).children().toArray().map((c) => [(c as { name: string }).name, clean($(c).text())])));
+  if (items.length >= size) throw new Error("한 번에 받을 수 있는 수를 넘었습니다");
+  return items;
+}
+const filled = (v?: string) => (v && v !== "-" ? v : "");
+const CE = "openApi";
+/** 작성자와 첨부 파일 이름은 읽지 않는다(실명이 들어 있다) */
+const CLEANEYE = {
+  minutes: { name: "이사회 의사록", kind: "이사회", must: true, paths: [`${CE}AssemblyAgenda3/openXmlAssemblyAgenda2`] },
+  rules: { name: "정관과 내규", kind: "규정", must: true, paths: [`${CE}ConsInnerRule3/openXmlConsInnerRule2`] },
+  notice: { name: "고시·공고", kind: "고시·공고", must: true, paths: [`${CE}AnnGuide3/openXmlAnnGuide2`] },
+  pact: { name: "노조 협약", kind: "노사", must: true, paths: [`${CE}WorkUnionInfo3/openXmlWorkUnionInfo2`] },
+  union: { name: "노조 현황과 교섭 방식", kind: "노사", must: false, paths: [`${CE}WorkUnionStatus3/openXmlWorkUnionStatus2`, `${CE}MultiWorkUnionInfo3/openXmlMultiWorkUnionInfo2`] },
+  suit: { name: "주요 소송", kind: "소송", must: false, paths: [`${CE}MajorSuitStatus3/openXmlMajorSuitStatus2`] },
+} as const;
+export function cleaneyeDoc(what: keyof typeof CLEANEYE, r: Item): Doc | null {
+  const { kind } = CLEANEYE[what];
+  const day = toDate(r.REG_DATE ?? "");
+  const link = /^https?:/.test(r.LINK ?? "") ? r.LINK : "https://cleaneye.go.kr/user/itemGongsi.do";
+  const doc = (ext_id: string, title: string, posted_on: string | null, summary?: string): Doc =>
+    // 여러 자료가 같은 주소를 쓰므로 뒤에 번호를 붙여 구별한다
+    ({ ext_id, kind, title, posted_on, summary, url: /[?&]num=\d+/.test(link) ? link : `${link}#${encodeURIComponent(ext_id)}` });
+  if (what === "union") {
+    if (filled(r.LB_NAME)) return doc(`${r.AC_YEAR} ${r.LB_NAME}`, `노조 현황: ${r.LB_NAME} (${r.AC_YEAR}년)`, null, `직원 ${r.AL_CNT}명, 가입 대상 ${r.REG_CNT}명, 조합원 ${r.LB_CNT}명`);
+    const how = [r.NEGO_METHOD_NM, r.NEGO_UN_METHOD_NM, r.AUTO_MAJOR_NM, r.LABOR_LEADER_NM].map(filled).filter(Boolean).join(", ");
+    return r.FIX_DATE ? doc(`${r.AC_YEAR} 교섭`, `교섭 방식 공시 (${r.AC_YEAR}년)`, toDate(r.FIX_DATE), how) : null;
+  }
+  const title = filled(r.TITLE) || filled(r.NOJO_TITLE);
+  if (!title || !day) return null;
+  if (what === "pact") {
+    // 파일을 새로 붙여도 등록일은 그대로일 때가 있다. 요약이 바뀌면 '고쳐진 자료'로 다시 뜬다
+    const last = Object.entries(r).filter(([k, v]) => k.startsWith("FI_DATE") && filled(v)).map(([, v]) => v).sort().at(-1);
+    return doc(`${r.AC_YEAR} ${title} ${day}`, `노조 협약 공시: ${title} (${r.AC_YEAR}년)`, day, last ? `가장 최근 파일 ${last}` : undefined);
+  }
+  if (what === "suit") return doc(`${title} ${r.STARTYM}`, `소송: ${title}`, day, [filled(r.POSITION), filled(r.STARTYM) && `${r.STARTYM} 시작`, filled(r.RESULT).slice(0, 150)].filter(Boolean).join(", "));
+  const num = link.match(/[?&]num=(\d+)/)?.[1];
+  return doc(num ?? `${title} ${day}`, title, day);
+}
+const cleaneye = (key: string, org: string, ent: string, sido: string, what: keyof typeof CLEANEYE, scope: Scope): Source => ({
+  key: `ce-${key}-${what}`, org, name: `${CLEANEYE[what].name} (클린아이 공시)`, scope, url: "https://www.data.go.kr/", needs: DATA_KEY, pcOnly: true,
+  read: async () => {
+    const year = new Date(Date.now() + 9 * 3600_000).getUTCFullYear();
+    const all = new Map<string, Doc>();
+    let dropped = 0, others = 0;
+    for (const path of CLEANEYE[what].paths) {
+      for (const y of [year, year - 1]) { // 연초에는 올해 자료가 거의 없다
+        const items = cleaneyeItems(await dataGo(`B551982/${path}`, { pageNo: "1", numOfRows: "900", ac_year: String(y), acYear: String(y), from_month: "01", to_month: "12", sidoCd: sido, type: "xml" }), 900);
+        others += items.length;
+        for (const r of items.filter((i) => i.ENT_NAME === ent)) {
+          const d = cleaneyeDoc(what, r);
+          if (d) { if (!all.has(d.ext_id)) all.set(d.ext_id, d); } else dropped++;
+        }
+        await new Promise((r) => setTimeout(r, 700));
+      }
+    }
+    // 다른 기관 자료는 왔는데 이 기관만 없으면 정말 없는 것일 수 있다. 모두 없으면 고장이다
+    return { docs: [...all.values()], dropped, emptyOk: !CLEANEYE[what].must && others > 0 };
+  },
+});
+
+/** 시와 구·군 고시·공고가 섞여 한 달 200건쯤 온다. 제목이 경륜과 관계있는 것만 담는다. 원문 주소 칸은 없다 */
+export function parseBusanNotice(json: { response?: { header?: { resultCode?: string }; body?: { items?: { item?: Item[] } | Item[]; item?: Item[] } } }): Page {
+  const body = json.response?.body;
+  const items = [Array.isArray(body?.items) ? body.items : body?.items?.item ?? body?.item ?? []].flat();
+  if (items.length < 500) throw new Error(`최근 1,000건을 물었는데 ${items.length}건만 왔습니다`);
+  const docs: Doc[] = [];
+  let dropped = 0;
+  for (const r of items) {
+    const title = clean(r.ttlNm ?? "");
+    const day = toDate(r.pbltnYmd ?? "");
+    if (!title || !r.mngNo || !day) { dropped++; continue; }
+    if (!judge("other", title).hit && !/부산시설공단|금정체육공원/.test(title)) continue;
+    docs.push({ ext_id: r.mngNo, kind: "고시·공고", title, posted_on: day, summary: [r.seNm, r.tkcgDeptNm].filter(Boolean).join(", "), url: `https://www.data.go.kr/data/15142277/openapi.do#${r.mngNo}` });
+  }
+  if (dropped > 50) throw new Error("줄을 읽지 못했습니다. 칸 이름이 바뀌었을 수 있습니다");
+  return { docs, dropped: 0, emptyOk: true };
+}
+const busanNotice: Source = {
+  key: "busan-notice", org: "부산시", name: "고시·공고 (공공데이터포털)", scope: "always", url: "https://www.data.go.kr/data/15142277/openapi.do", needs: DATA_KEY, pcOnly: true,
+  read: async () => parseBusanNotice(JSON.parse(await dataGo("6260000/SaeolAncmntInfoService/getSaeolAncmntInfo", { pageNo: "1", numOfRows: "1000", resultType: "json" }))),
+};
+
 export const SOURCES: Source[] = [
   alio("21026", "단체협약", "노사", "always"),
   alio("21025", "교섭창구 단일화", "노사", "always"),
@@ -748,6 +845,9 @@ export const SOURCES: Source[] = [
   changwonCity("cw-notice-lepo", "레포츠파크"),
   gyeongnam("notice", "공지사항", "boardId=BBS_0000057&menuCd=DOM_000000135001001000", "공지"),
   gyeongnam("press", "보도자료", "boardId=BBS_0000060&menuCd=DOM_000000135002001000", "보도자료"),
+  ...(["minutes", "rules", "notice", "pact", "union", "suit"] as const).map((w) => cleaneye("lepo", LEPO, "창원레포츠파크", "007015", w, w === "notice" ? "own" : "always")),
+  ...(["minutes", "rules", "pact", "union", "suit"] as const).map((w) => cleaneye("bisco", BISCO, "부산시설공단", "007002", w, "always")),
+  busanNotice,
   nlrcSearch("nlrc-keirin", "경륜"),
   nlrcSearch("nlrc-spo1", "스포원"),
   nlrcMain,
@@ -761,8 +861,6 @@ export const MANUAL: { key: string; org: string; name: string; url: string; note
   { key: "m-bill", org: "국회", name: "의안 (경륜·경정법)", url: "https://likms.assembly.go.kr/bill/", note: "국회가 여는 자료 창구의 인증키를 넣으면 자동으로 읽습니다" },
   { key: "m-assembly", org: "국회", name: "회의록 (문화체육관광위원회)", url: "https://record.assembly.go.kr/", note: "국회가 여는 자료 창구의 인증키를 넣으면 목록을 자동으로 읽습니다" },
   { key: "m-gyeongnam", org: "경남도", name: "고시·공고", url: "https://www.gyeongnam.go.kr/", note: "고시·공고 게시판은 누리집이 자동 읽기를 금지합니다. 공지와 보도자료는 자동으로 읽습니다" },
-  { key: "m-busan", org: "부산시", name: "고시·공고", url: "https://www.busan.go.kr/", note: "누리집이 접속을 거절합니다. 공공데이터포털에서 활용신청을 하면 받을 수 있습니다" },
-  { key: "m-cleaneye", org: "클린아이", name: "지방공기업 경영공시", url: "https://www.cleaneye.go.kr/", note: "누리집은 자동 읽기를 금지합니다. 공공데이터포털에서 활용신청을 하면 받을 수 있습니다" },
   { key: "m-kspo", org: KSPO, name: "공단 누리집 공지·규정 사전예고", url: "https://www.kspo.or.kr/",
     note: "규정을 고치기 전 미리 알리는 글은 여기에만 있습니다. 의견을 낼 기간이 보통 20일 이상이니 2주에 한 번 열어 보세요. 자동 읽기는 금지되어 있습니다" },
 ];

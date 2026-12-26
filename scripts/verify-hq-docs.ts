@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { judge, mask, maskNames } from "../src/lib/collect/relevance";
 import { readSource } from "../src/lib/collect/run";
 import {
-  BANNED, MANUAL, SOURCES, assemblyAge, assemblyRows, parseChangwonCity, parseClik, parseGwangmyeong, parseGyeongnam, parseMinutes, parseAlio, parseAlioFixed, parseBills, parseBiscoBoard, parseBiscoContracts, parseCouncil, parseG2b, parseKcycle,
+  BANNED, MANUAL, cleaneyeDoc, cleaneyeItems, parseBusanNotice, SOURCES, assemblyAge, assemblyRows, parseChangwonCity, parseClik, parseGwangmyeong, parseGyeongnam, parseMinutes, parseAlio, parseAlioFixed, parseBills, parseBiscoBoard, parseBiscoContracts, parseCouncil, parseG2b, parseKcycle,
   parseKoreaPress, parseLepo, parseMcst, parseNgcc, parseNlrcMain, parseNlrcSearch, toDate, type Page, type Source,
 } from "../src/lib/collect/sources";
 
@@ -122,6 +122,30 @@ const tests: [string, () => void | Promise<void>][] = [
     assert.ok(c[0].url.includes("147466") && !JSON.stringify(c).includes("055-225"));
     const n = parseGyeongnam(`<table><tbody><tr><td class="num"> 10415 </td><td class="title"><a href="/board/view.gyeong?boardId=B&amp;dataSid=42437917">소식지</a></td><td class="date">26.12.24</td></tr></tbody></table>`, "https://www.gyeongnam.go.kr/board/list.gyeong?boardId=B&menuCd=D", "공지").docs[0];
     assert.deepEqual([n.posted_on, n.url, n.pinned], ["2026-12-24", "https://www.gyeongnam.go.kr/board/view.gyeong?boardId=B&menuCd=D&dataSid=42437917", false]);
+  }],
+  ["공공데이터포털", () => {
+    const wrap = (code: string, items: string) => `<?xml version="1.0"?><response><h><resultCode>${code}</resultCode></h><b><items>${items}</items></b></response>`;
+    const it = (o: Record<string, string>) => `<item>${Object.entries(o).map(([k, v]) => `<${k}>${v}</${k}>`).join("")}</item>`;
+    const base = { AC_YEAR: "2026", ENT_NAME: "창원레포츠파크", REG_DATE: "2026-11-22" };
+    const [m] = cleaneyeItems(wrap("0", it({ ...base, USER_NAME: "홍길동", TITLE: "제100회 이사회", FILENAME1: "홍길동.pdf", LINK: "https://cleaneye.go.kr/user/itemGongsi.do" })), 900);
+    const d = cleaneyeDoc("minutes", m)!;
+    assert.deepEqual([d.title, d.posted_on, d.url.includes("#")], ["제100회 이사회", "2026-11-22", true]);
+    assert.ok(!JSON.stringify(d).includes("홍길동"));
+    assert.equal(cleaneyeDoc("rules", { ...base, TITLE: "보수규정", LINK: "https://cleaneye.go.kr/user/a.do?num=77" })!.ext_id, "77");
+    assert.equal(cleaneyeDoc("pact", { ...base, NOJO_TITLE: "○○노동조합", FI_DATE1: "-", FI_DATE7: "2026-12-24", FI_DATE8: "2025-07-31" })!.summary, "가장 최근 파일 2026-12-24");
+    assert.equal(cleaneyeDoc("union", { ...base, LB_NAME: "○○노동조합", AL_CNT: "10", REG_CNT: "9", LB_CNT: "8" })!.summary, "직원 10명, 가입 대상 9명, 조합원 8명");
+    assert.equal(cleaneyeDoc("union", { ...base, FIX_DATE: "2026-10-27", NEGO_METHOD_NM: "단일노조", NEGO_UN_METHOD_NM: "-", LABOR_LEADER_NM: "○○노동조합" })!.summary, "단일노조, ○○노동조합");
+    assert.equal(cleaneyeDoc("suit", { ...base, TITLE: "임금", POSITION: "피고", STARTYM: "2025-01", RESULT: "1심 완료" })!.summary, "피고, 2025-01 시작, 1심 완료");
+    assert.equal(cleaneyeDoc("minutes", { ...base }), null);
+    assert.deepEqual(cleaneyeItems(wrap("3", ""), 900), []);
+    assert.throws(() => cleaneyeItems(wrap("30", ""), 900), /응답 30/); // 키 오류
+    assert.throws(() => cleaneyeItems("<html>점검</html>", 900));
+    const row = (n: number, t: string) => ({ mngNo: String(n), ttlNm: t, seNm: "공고", tkcgDeptNm: "과", pbltnYmd: "20261224" });
+    const rows = Array.from({ length: 600 }, (_, i) => row(i, "도로 점용"));
+    rows[3] = row(3, "경륜장 도시계획시설 변경 공고");
+    const b = parseBusanNotice({ response: { body: { items: { item: rows } } } });
+    assert.deepEqual([b.docs.length, b.docs[0].ext_id, b.docs[0].posted_on], [1, "3", "2026-12-24"]);
+    assert.throws(() => parseBusanNotice({ response: { body: {} } }), /0건만/);
   }],
   ["조용한 실패 막기", async () => {
     const doc = (i: number) => ({ ext_id: String(i), kind: "공지", title: `글 ${i}`, posted_on: "2026-12-01", url: "https://a.kr/" });
