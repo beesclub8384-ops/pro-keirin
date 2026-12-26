@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { DocError, docText } from "@/lib/doc-text";
+import { importDuesIfLedger } from "@/lib/hq-dues";
 import {
   FILE_BUCKET, KINDS, LABELS, LEVELS, ORGS, TIERS, todayKst,
   type DraftEvent, type DraftOption, type HqDraft,
@@ -185,10 +186,18 @@ async function ask(apiKey: string, content: Block[]): Promise<Record<string, unk
 export async function readFile(sb: SupabaseClient, id: number): Promise<void> {
   let row: Record<string, unknown>;
   try {
-    const apiKey = process.env.ANTHROPIC_API_KEY;
-    if (!apiKey) throw new DocError("AI 연결 열쇠(ANTHROPIC_API_KEY)가 서버에 없습니다");
     const { data: f, error } = await sb.from("hq_files").select("*").eq("id", id).single();
     if (error) throw new Error(error.message);
+    // 회비 장부는 AI 에게 보내지 않고 직접 읽어 회비 표에 넣는다. 읽다가 실패해도 AI 로 넘어가지 않는다
+    const dues = await importDuesIfLedger(sb, f.paths, f.names);
+    if (dues) {
+      const { error: saveError } = await sb.from("hq_files")
+        .update({ status: "초안", result: dues, error: null, done_at: new Date().toISOString() }).eq("id", id).eq("status", "읽는 중");
+      if (saveError) console.error("[hq-reader] save", id, saveError.message);
+      return;
+    }
+    const apiKey = process.env.ANTHROPIC_API_KEY;
+    if (!apiKey) throw new DocError("AI 연결 열쇠(ANTHROPIC_API_KEY)가 서버에 없습니다");
     const today = todayKst();
     const ctx = await context(sb, id);
     const content: Block[] = [{ type: "text", text: `오늘은 ${today} 이다.\n\n<이미_있는_기록>\n${ctx.json}\n</이미_있는_기록>\n\n아래가 새로 들어온 자료다.` }];
