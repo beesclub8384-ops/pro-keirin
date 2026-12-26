@@ -15,6 +15,7 @@ import { FileBox, OpenOriginal, useFiles } from "./file-box";
 import { OrgUnits } from "./org-units";
 import { Patterns } from "./patterns";
 import { Rules } from "./rules";
+import { Union } from "./union";
 import { PublicDocs } from "./public-docs";
 
 /**
@@ -676,6 +677,7 @@ export default function HqPage() {
             <TabsTrigger value="org">기관</TabsTrigger>
             <TabsTrigger value="forecast">예측</TabsTrigger>
             <TabsTrigger value="option">대응</TabsTrigger>
+            <TabsTrigger value="union">조합</TabsTrigger>
           </TabsList>
         </div>
 
@@ -773,6 +775,10 @@ export default function HqPage() {
             ]}
             onSubmit={(v) => act("add-case", v)}
           />
+        </TabsContent>
+
+        <TabsContent value="union">
+          <Union password={password} />
         </TabsContent>
 
         <TabsContent value="org" className="space-y-4">

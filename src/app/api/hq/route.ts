@@ -3,7 +3,7 @@ import { createAdminClient, fetchAllRows } from "@/lib/supabase";
 import {
   CASE_STATUS, DOC_ORG, DOC_PAGE, DOC_VIEWS, KINDS, LABELS, LEVELS, ORGS, OUTCOMES, RESULTS, TIERS, VERIFIED, WATCH_RESULTS,
   snoozeDate, todayKst,
-  type HqAudit, type HqCase, type HqDoc, type HqEvent, type HqForecast, type HqInbox, type HqOption, type HqPattern, type HqRule, type HqRun, type HqSource, type HqUnit, type HqUnitEvent, type HqWatch,
+  type HqAudit, type HqCase, type HqDoc, type HqDuesCount, type HqDuesImport, type HqEvent, type HqForecast, type HqInbox, type HqOption, type HqPattern, type HqPayout, type HqRule, type HqRun, type HqSource, type HqUnionData, type HqUnit, type HqUnitEvent, type HqWatch,
 } from "@/lib/hq";
 
 /**
@@ -348,6 +348,27 @@ async function run(b: Body): Promise<unknown> {
     case "rules": {
       const rules = await all<HqRule & { voided_at: string | null }>("hq_rules");
       return { rules: rules.filter((r) => !r.voided_at) };
+    }
+
+    // 「조합」 탭: 조합원 수, 지급 표, 회비 표 요약. 회비는 칸이 많아 DB 가 센 요약만 받는다
+    case "union": {
+      const [members, payouts, imp, dues] = await Promise.all([
+        all<{ racer_id: string; grade: string | null }>("hq_members", "racer_id, grade", "racer_id"),
+        all<HqPayout & { voided_at: string | null }>("hq_payouts"),
+        sb.from("hq_dues_imports").select("*").order("id", { ascending: false }).limit(1),
+        sb.rpc("hq_dues_summary"),
+      ]);
+      if (imp.error) throw new Error(imp.error.message);
+      if (dues.error) throw new Error(dues.error.message);
+      const byGrade: Record<string, number> = {};
+      for (const m of members) byGrade[m.grade ?? "등급 없음"] = (byGrade[m.grade ?? "등급 없음"] ?? 0) + 1;
+      const data: HqUnionData = {
+        members: { total: members.length, byGrade },
+        payouts: payouts.filter((p) => !p.voided_at),
+        duesImport: (imp.data[0] as HqDuesImport | undefined) ?? null,
+        dues: (dues.data as HqDuesCount[] | null) ?? [],
+      };
+      return data;
     }
 
     case "doc-sources":

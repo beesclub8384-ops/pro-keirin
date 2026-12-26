@@ -366,3 +366,45 @@ export interface HqRule {
   decided_by: "태양" | "Claude 제안";
   basis: string;
 }
+
+/** 지급 표의 한 줄 (hq_payouts): 조합이 내보낸 낙차위로금과 경조사비 */
+export interface HqPayout {
+  id: number;
+  paid_on: string;
+  purpose: "낙차위로금" | "경조사";
+  occasion: string | null;
+  item: string | null;
+  payee: string;
+  payee_kind: string;
+  amount: number;
+  via: string;
+  source: string;
+}
+
+/** 회비 장부를 가져온 기록 (hq_dues_imports) */
+export interface HqDuesImport {
+  id: number;
+  imported_at: string;
+  file_name: string | null;
+  members: number | null;
+  n_rows: number | null;
+  matched_members: number | null;
+  warnings: string[];
+}
+
+/** 회비 표를 해·종류·상태별로 센 한 줄 */
+export interface HqDuesCount {
+  year: number;
+  kind: string;
+  status: string;
+  n: number;
+  total: number;
+}
+
+/** 「조합」 탭에 보이는 자료 */
+export interface HqUnionData {
+  members: { total: number; byGrade: Record<string, number> };
+  payouts: HqPayout[];
+  duesImport: HqDuesImport | null;
+  dues: HqDuesCount[];
+}
