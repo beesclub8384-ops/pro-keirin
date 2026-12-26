@@ -408,3 +408,20 @@ export interface HqUnionData {
   duesImport: HqDuesImport | null;
   dues: HqDuesCount[];
 }
+
+/** 자료 수집 현황의 한 줄 (DB 보기 hq_intake_now). 모르는 수는 null */
+export interface HqIntake {
+  id: number;
+  key: string;
+  place: string;
+  what: string;
+  how: "자동" | "한 번 읽음" | "태양이 열어 줘야 함";
+  total: number | null;
+  done: number | null;
+  skipped: number | null;
+  failed: number | null;
+  state: "끝남" | "하는 중" | "막힘" | "아직";
+  /** 사무국장이 해 줄 일 한 줄 */
+  need: string | null;
+  updated_at: string;
+}

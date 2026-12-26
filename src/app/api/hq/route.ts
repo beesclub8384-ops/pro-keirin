@@ -3,7 +3,7 @@ import { createAdminClient, fetchAllRows } from "@/lib/supabase";
 import {
   CASE_STATUS, DOC_ORG, DOC_PAGE, DOC_VIEWS, KINDS, LABELS, LEVELS, ORGS, OUTCOMES, RESULTS, TIERS, VERIFIED, WATCH_RESULTS,
   snoozeDate, todayKst,
-  type HqAudit, type HqCase, type HqDoc, type HqDuesCount, type HqDuesImport, type HqEvent, type HqForecast, type HqInbox, type HqOption, type HqPattern, type HqPayout, type HqRule, type HqRun, type HqSource, type HqUnionData, type HqUnit, type HqUnitEvent, type HqWatch,
+  type HqAudit, type HqCase, type HqDoc, type HqDuesCount, type HqDuesImport, type HqEvent, type HqForecast, type HqInbox, type HqIntake, type HqOption, type HqPattern, type HqPayout, type HqRule, type HqRun, type HqSource, type HqUnionData, type HqUnit, type HqUnitEvent, type HqWatch,
 } from "@/lib/hq";
 
 /**
@@ -369,6 +369,17 @@ async function run(b: Body): Promise<unknown> {
         dues: (dues.data as HqDuesCount[] | null) ?? [],
       };
       return data;
+    }
+
+    // 자료 수집 현황. 수는 DB 보기가 그때그때 센다. 취소한 기록은 전체 기록 수에서 뺀다
+    case "intake": {
+      const [rows, events] = await Promise.all([
+        all<HqIntake>("hq_intake_now"),
+        sb.from("hq_events").select("id", { count: "exact", head: true }).is("voided_at", null),
+      ]);
+      if (events.error) throw new Error(events.error.message);
+      if (events.count === null) throw new Error("기록 수를 세지 못했습니다");
+      return { rows, events: events.count };
     }
 
     case "doc-sources":

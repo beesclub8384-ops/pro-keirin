@@ -12,6 +12,7 @@ import {
   type HqData, type HqEvent, type HqForecast, type HqOption, type HqSignal, type HqSignalData, type HqWatch,
 } from "@/lib/hq";
 import { FileBox, OpenOriginal, useFiles } from "./file-box";
+import { Intake } from "./intake";
 import { OrgUnits } from "./org-units";
 import { Patterns } from "./patterns";
 import { Rules } from "./rules";
@@ -691,6 +692,7 @@ export default function HqPage() {
         </TabsContent>
 
         <TabsContent value="today" className="space-y-4">
+          <Intake password={password} stamp={data} />
           <AskPanel asks={asks} today={today} act={act} goCase={goCase} />
           {drafts > 0 && (
             <button className="w-full rounded-md border border-primary p-3 text-left text-base font-medium" onClick={() => setTab("files")}>
@@ -734,7 +736,7 @@ export default function HqPage() {
                 {data.audit.slice(0, 10).map((a) => (
                   <li key={a.id}>
                     {new Date(a.at).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "short", timeStyle: "short" })}{" "}
-                    {({ hq_cases: "사건", hq_events: "기록", hq_forecasts: "예측", hq_options: "대응안", hq_watch: "점검" } as Record<string, string>)[a.table_name]}{" "}
+                    {({ hq_cases: "사건", hq_events: "기록", hq_forecasts: "예측", hq_options: "대응안", hq_watch: "점검", hq_intake: "수집 현황" } as Record<string, string>)[a.table_name]}{" "}
                     {a.row_id}번 {a.action === "insert" ? "추가" : "수정"}
                   </li>
                 ))}
