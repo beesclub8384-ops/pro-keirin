@@ -128,7 +128,7 @@ export async function collect(sb: SupabaseClient | null, runner: Runner, only?: 
     const within = (h: number) => past.filter((c) => started - Date.parse(c.checked_at) < h * 3600_000);
     const done = runner === "pc" ? within(src.pcOnly ? 12 : 20).some((c) => c.ok || c.error?.startsWith("막힘"))
       : past.some((c) => c.ok && c.runner === runner && kst(c.checked_at) === kst(started));
-    if (runner !== "manual" && done && src.key !== "assembly-minutes") {
+    if (runner !== "manual" && done) {
       o.state = "skip";
       return null;
     }
@@ -143,7 +143,7 @@ export async function collect(sb: SupabaseClient | null, runner: Runner, only?: 
         if (error) throw new Error(`지난 자료 확인 실패: ${error.message}`);
         return new Set(data.map((d) => d.ext_id as string));
       };
-      const r = deepFrom || src.key === "assembly-minutes" ? await readDeep(src, deepFrom ?? "2024-06-01") : await readSource(src, since, known, !lastOk);
+      const r = deepFrom ? await readDeep(src, deepFrom) : await readSource(src, since, known, !lastOk);
       Object.assign(o, { seen: r.docs.length, dropped: r.dropped, gap: r.gap, note: "note" in r ? r.note : undefined });
       if (sb) {
         const save = () => sb.rpc("hq_ingest", { p_source: src.key, p_runner: runner, p_docs: r.docs, p_gap: r.gap, p_dropped: r.dropped });
