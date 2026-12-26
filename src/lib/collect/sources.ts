@@ -114,7 +114,7 @@ export function readRows(
 }
 
 const wasBlocked = (html: string) =>
-  /차단|비정상적인 접근|자동입력|captcha|서비스 중단|점검 중|점검 안내/i.test(cheerio.load(html)("body").text().slice(0, 5000));
+  /차단|비정상적인 접근|자동입력|captcha|서비스 중단|점검 중|점검 안내/i.test(cheerio.load(html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ""))("body").text().slice(0, 5000));
 
 /** 줄이 하나도 없으면 왜 없는지 적고 실패로 돌린다 */
 function must(html: string, page: Page): Page {
@@ -583,16 +583,16 @@ export const parseGwangmyeong = (html: string) => readRows(
       url: `https://www.gm.go.kr/pt/user/nftcBbs/BD_selectNftcBbsDetail.do?q_nftcBbsCode=1001&q_nftcBbsMgtno=${id}` };
   },
 );
-/** 부서 칸에는 전화가 있어 읽지 않는다 */
-export const parseChangwonCity = (html: string) => readRows(
+/** 부서 칸에는 전화가 있어 읽지 않는다. 게시기간이 지나면 제목의 링크가 사라지므로 고시·공고 번호로 알아본다 */
+export const parseChangwonCity = (html: string, list: string) => readRows(
   html,
-  ($) => $("table tbody tr").filter((_, tr) => $(tr).find("a[href*='not_ancmt_mgt_no=']").length > 0),
+  ($) => $("table tbody tr").filter((_, tr) => /제\s*\d+-\d+호/.test($(tr).find("td").eq(1).text())),
   (r) => {
     const a = r.find("a[href*='not_ancmt_mgt_no=']");
     const id = (a.attr("href") ?? "").match(/not_ancmt_mgt_no=(\d+)/)?.[1] ?? "";
     const td = cells(r);
-    return { ext_id: id, kind: "고시·공고", title: clean(a.text()), posted_on: toDate(td[4] ?? ""), summary: td[1],
-      url: `https://www.changwon.go.kr/cwportal/10310/10438/10439.web?amode=view&not_ancmt_mgt_no=${id}&section=gosi` };
+    return { ext_id: td[1].replace(/\s/g, ""), kind: "고시·공고", title: td[2], posted_on: toDate(td[4] ?? ""), summary: td[1],
+      url: id ? `https://www.changwon.go.kr/cwportal/10310/10438/10439.web?amode=view&not_ancmt_mgt_no=${id}&section=gosi` : list };
   },
 );
 export const parseGyeongnam = (html: string, list: string, kind: string) => readRows(
@@ -616,14 +616,16 @@ const gwangmyeong: Source = {
 const changwonCity = (key: string, word: string): Source => ({
   key, org: "창원시", name: `고시·공고 「${word}」`, scope: "always", url: "https://www.changwon.go.kr/",
   read: async () => {
-    const h = await request(`https://www.changwon.go.kr/cwportal/10310/10438/10439.web?${new URLSearchParams({ cpage: "1", pbsDivision: "", stype: "title", upunit: "10", sstring: word })}`);
-    return must(h, parseChangwonCity(h));
+    const url = `https://www.changwon.go.kr/cwportal/10310/10438/10439.web?${new URLSearchParams({ cpage: "1", pbsDivision: "", stype: "title", upunit: "10", sstring: word })}`;
+    const h = await request(url);
+    return must(h, parseChangwonCity(h, url));
   },
 });
 /** robots.txt 가 이 두 게시판만, 이 순서의 주소로만 허용한다. 고시·공고 게시판은 금지다 */
 const gyeongnam = (key: string, name: string, query: string, kind: string): Source => {
   const url = `https://www.gyeongnam.go.kr/board/list.gyeong?${query}`;
-  return { key: `gn-${key}`, org: "경남도", name, scope: "other", url,
+  // 서버에서는 연결이 되지 않아(시간 초과) 사무실 PC 가 읽는다
+  return { key: `gn-${key}`, org: "경남도", name, scope: "other", url, pcOnly: true,
     read: async (page) => { const h = await request(page > 1 ? `${url}&startPage=${page}` : url); return { ...must(h, parseGyeongnam(h, url, kind)), more: true }; } };
 };
 

@@ -102,8 +102,10 @@ const tests: [string, () => void | Promise<void>][] = [
     assert.throws(() => parseClik("<html></html>"), /찾지 못했습니다/);
     const g = parseGwangmyeong(`<table><tbody><tr><td>1</td><td>광명시 고시 제2024-63호</td><td><a onclick="opDetail('55565')">경륜장 실시계획(변경)인가 고시</a></td><td>도시계획과</td><td> 2024-02-19</td><td>236</td></tr></tbody></table>`).docs[0];
     assert.deepEqual([g.ext_id, g.posted_on], ["55565", "2024-02-19"]);
-    const c = parseChangwonCity(`<table><tbody><tr><td>1</td><td>창원시 고시 제2021-156호</td><td><a href="?amode=view&amp;not_ancmt_mgt_no=147466&amp;cpage=1">상임이사 모집 공고</a></td><td>예산담당관 (055-225-0000)</td><td> 2021-06-18 </td><td>20210618~</td></tr></tbody></table>`).docs[0];
-    assert.deepEqual([c.ext_id, c.posted_on, JSON.stringify(c).includes("055-225")], ["147466", "2021-06-18", false]);
+    const c = parseChangwonCity(`<table><tbody><tr><td>2</td><td>창원시 고시<br> 제2021-156호</td><td><a href="?amode=view&amp;not_ancmt_mgt_no=147466&amp;cpage=1">상임이사 모집 공고</a></td><td>예산담당관 (055-225-0000)</td><td> 2021-06-18 </td><td>20210618~</td></tr>
+      <tr><td>1</td><td>창원시 공고<br>제2019-1155호</td><td> 게시기간이 지난 공고 </td><td>담당관 <a href="tel:055-225-0000">055-225-0000</a></td><td>2019-07-18</td><td>20190718~</td></tr></tbody></table>`, "https://a.kr/list").docs;
+    assert.deepEqual([c.length, c[0].ext_id, c[0].posted_on, c[1].title, c[1].url], [2, "창원시고시제2021-156호", "2021-06-18", "게시기간이 지난 공고", "https://a.kr/list"]);
+    assert.ok(c[0].url.includes("147466") && !JSON.stringify(c).includes("055-225"));
     const n = parseGyeongnam(`<table><tbody><tr><td class="num"> 10415 </td><td class="title"><a href="/board/view.gyeong?boardId=B&amp;dataSid=42437917">소식지</a></td><td class="date">26.12.24</td></tr></tbody></table>`, "https://www.gyeongnam.go.kr/board/list.gyeong?boardId=B&menuCd=D", "공지").docs[0];
     assert.deepEqual([n.posted_on, n.url, n.pinned], ["2026-12-24", "https://www.gyeongnam.go.kr/board/view.gyeong?boardId=B&menuCd=D&dataSid=42437917", false]);
   }],
