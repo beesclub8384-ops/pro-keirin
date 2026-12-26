@@ -8,7 +8,7 @@
  */
 import * as cheerio from "cheerio";
 import type { AnyNode } from "domhandler";
-import type { Scope } from "./relevance";
+import { judge, type Scope } from "./relevance";
 
 export interface Doc {
   ext_id: string;
@@ -41,6 +41,8 @@ export interface Source {
   maxPages?: number;
   /** 서울 서버에서는 연결이 안 되어 사무실 PC 만 읽는 곳 (2026-12-26 시험: 차단 안내 없이 시간 초과) */
   pcOnly?: boolean;
+  /** 이 환경변수(인증키)가 있을 때만 읽는다 */
+  needs?: string;
   read(page: number, since: string): Promise<Page>;
 }
 
@@ -51,7 +53,11 @@ export class NoRows extends Error {}
 /** 브라우저인 척하지 않고 프로그램임을 밝힌다 */
 const UA = "PublicNoticeReader/1.0 (non-commercial; reads public list pages once a day)";
 
+/** robots.txt 가 금지하거나 접속을 거절한 누리집. 실수로 넣어도 요청이 나가지 않는다 */
+export const BANNED = ["likms.assembly.go.kr", "www.kspo.or.kr", "council.gyeongnam.go.kr", "council.busan.go.kr", "www.spo1.or.kr", "www.open.go.kr", "www.bai.go.kr"];
+
 async function request(url: string, init: RequestInit = {}): Promise<string> {
+  if (BANNED.includes(new URL(url).hostname)) throw new Blocked("자동 읽기를 금지한 누리집입니다");
   const res = await fetch(url, {
     ...init,
     headers: { "User-Agent": UA, "Accept-Language": "ko", ...init.headers },
@@ -357,6 +363,270 @@ const council = (key: string, word: string): Source => ({
   },
 });
 
+// ------------------------------------------------------------------ 국회 의안 (열린국회정보)
+
+interface AssemblyRes { [k: string]: unknown; RESULT?: { CODE?: string } }
+type AssemblyRow = Record<string, string | number | null | undefined>;
+/** 0건과 오류는 RESULT 만 온다. 인증키가 없거나 틀리면 오류 없이 5건만 오므로 건수를 맞춰 본다 */
+export function assemblyRows(json: AssemblyRes, service: string): AssemblyRow[] {
+  const body = json?.[service] as [{ head?: { list_total_count?: number; RESULT?: { CODE?: string } }[] }, { row?: AssemblyRow[] }] | undefined;
+  const head = body?.[0]?.head;
+  const code = head?.find((h) => h.RESULT)?.RESULT?.CODE ?? json?.RESULT?.CODE;
+  if (code === "INFO-200") return [];
+  const total = head?.find((h) => h.list_total_count !== undefined)?.list_total_count;
+  const rows = body?.[1]?.row;
+  if (code !== "INFO-000" || typeof total !== "number" || !Array.isArray(rows)) throw new Error(`열린국회정보 응답 ${code ?? "모양이 다름"}`);
+  if (rows.length < Math.min(total, 1000)) throw new Error(`총 ${total}건인데 ${rows.length}건만 왔습니다. 인증키를 확인하세요`);
+  return rows;
+}
+const str = (v: unknown) => clean(String(v ?? ""));
+export function parseBills(rows: AssemblyRow[], word: string): Page {
+  const docs: Doc[] = [];
+  for (const r of rows) {
+    const posted_on = toDate(str(r.PROPOSE_DT));
+    const name = str(r.BILL_NAME);
+    // 이 창구는 모르는 검색 칸을 말없이 무시한다. 찾은 낱말이 없으면 잘못된 응답이다
+    if (name && !name.includes(word)) throw new Error("찾지 않은 의안이 왔습니다");
+    if (!r.BILL_NO || !name || !posted_on) continue;
+    // 발의자 칸은 읽지 않는다. 처리 결과가 바뀌면 '고쳐진 자료'로 다시 뜬다
+    docs.push({ ext_id: str(r.BILL_NO), kind: "회의록·의안", title: `의안: ${name}`, posted_on,
+      url: (str(r.LINK_URL) || "https://open.assembly.go.kr/").replace(/^http:/, "https:"),
+      summary: `의안번호 ${str(r.BILL_NO)}, ${str(r.PROC_RESULT_CD) || str(r.PASS_GUBUN) || "처리 전"}` });
+  }
+  return { docs, dropped: rows.length - docs.length, emptyOk: rows.length === 0 };
+}
+/** 안건마다 한 줄이라 회의 번호로 묶는다. 안건의 의원 이름은 저장하지 않고 관계있는 법 이름만 제목에 붙인다 */
+export function parseMinutes(rows: AssemblyRow[], committee: string): Page {
+  const by = new Map<string, Doc & { laws: Set<string> }>();
+  for (const r of rows) {
+    if (!str(r.COMM_NAME).includes(committee)) throw new Error("다른 위원회의 회의록이 왔습니다");
+    const id = str(r.CONFER_NUM);
+    const posted_on = toDate(str(r.CONF_DATE));
+    if (!id || !r.TITLE || !posted_on) throw new Error("회의록 줄을 읽지 못했습니다");
+    const d = by.get(id) ?? { ext_id: id, kind: "회의록·의안", title: str(r.TITLE), posted_on, url: str(r.CONF_LINK_URL), laws: new Set<string>() };
+    for (const law of ["경륜·경정법", "국민체육진흥법", "사행산업통합감독위원회법", "국정감사"]) if (str(r.SUB_NAME).includes(law)) d.laws.add(law);
+    by.set(id, d);
+  }
+  const docs = [...by.values()].map(({ laws, ...d }) => ({ ...d, title: `회의록: ${d.title}${laws.size ? ` - ${[...laws].join(", ")}` : ""}` }));
+  return { docs, dropped: 0, emptyOk: rows.length === 0 };
+}
+/** 국회 대수. 22대는 2028년 5월 29일까지, 그 뒤 4년마다 바뀐다 */
+export function assemblyAge(now = Date.now()): number {
+  const start23 = Date.UTC(2028, 4, 30);
+  return now < start23 ? 22 : 23 + Math.floor((now - start23) / (4 * 365.25 * 86400_000));
+}
+/** 이용약관이 가입과 인증키를 요구한다. 키가 없으면 이 자료원들은 쉬고 화면에는 '사람이 확인'으로 남는다 */
+export const ASSEMBLY_KEY = "OPEN_ASSEMBLY_API_KEY";
+const assembly = async (service: string, q: Record<string, string>) => assemblyRows(JSON.parse(await request(
+  `https://open.assembly.go.kr/portal/openapi/${service}?${new URLSearchParams({ KEY: process.env[ASSEMBLY_KEY] ?? "", Type: "json", pIndex: "1", pSize: "1000", ...q })}`)), service);
+const bills = (key: string, word: string): Source => ({
+  key, org: "국회", name: `의안 「${word}」 (열린국회정보)`, scope: "always", url: "https://open.assembly.go.kr/", needs: ASSEMBLY_KEY,
+  read: async () => parseBills(await assembly("TVBPMBILL11", { AGE: String(assemblyAge()), BILL_NAME: word }), word),
+});
+const COMMITTEE = "문화체육관광위원회";
+const minutes: Source = {
+  key: "assembly-minutes", org: "국회", name: "문화체육관광위원회 회의록 (열린국회정보)", scope: "other", url: "https://open.assembly.go.kr/", needs: ASSEMBLY_KEY,
+  // 회의록은 늦게 올라온다. 이번 달과 지난 두 달을 매번 다시 읽는다
+  read: async () => {
+    const rows: AssemblyRow[] = [];
+    for (let back = 0; back < 3; back++) {
+      const d = new Date(Date.now() + 9 * 3600_000);
+      const month = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - back, 1)).toISOString().slice(0, 7);
+      rows.push(...await assembly("ncwgseseafwbuheph", { DAE_NUM: String(assemblyAge()), CONF_DATE: month, COMM_NAME: COMMITTEE }));
+    }
+    return parseMinutes(rows, COMMITTEE);
+  },
+};
+
+// ------------------------------------------------------------------ 노동위원회
+
+const NLRC = "https://nlrc.go.kr/nlrc/mainCase";
+const form = (body: URLSearchParams): RequestInit => ({ method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: body.toString() });
+/** 판정·결정요지 검색. 여섯 구분마다 '총 N건'을 보여 주므로 받은 줄 수와 맞춰 본다 */
+export function parseNlrcSearch(html: string): Page {
+  const page = readRows(
+    html,
+    ($) => $("dl.C_Cts").filter((_, dl) => $(dl).find("a[data-event='click-detail']").length > 0),
+    (r) => {
+      const a = r.find("a[data-event='click-detail']").first();
+      const id = a.attr("data-k2") ?? "";
+      const span = (i: number) => clean(a.find("span").eq(i).text().replace(/○/g, ""));
+      const when = r.find("em.date");
+      return { ext_id: id, kind: "노사", title: clean(`${a.find("strong").text()} ${span(0)} ${span(1)}`), posted_on: toDate(when.eq(0).text().trim()),
+        url: `${NLRC}/judgment/search/index.do#${id}`, summary: [span(0), clean(when.eq(1).text().replace(/[|\u00a0]/g, " "))].filter(Boolean).join(", ") };
+    },
+  );
+  const $ = cheerio.load(html);
+  const totals = $(".Cmenu_Title strong.pc_blue").map((_, el) => Number($(el).text().replace(/,/g, ""))).get();
+  if (totals.length === 0 || totals.some(Number.isNaN)) return must(html, { docs: [], dropped: 0 });
+  const total = totals.reduce((a, b) => a + b, 0);
+  return { docs: page.docs, dropped: Math.max(page.dropped, total - page.docs.length), emptyOk: total === 0 };
+}
+export const parseNlrcMain = (html: string) => readRows(
+  html,
+  ($) => $("table tbody tr").filter((_, tr) => $(tr).find("a[data-jgmt-sn]").length > 0),
+  (r) => {
+    const a = r.find("a[data-jgmt-sn]");
+    const td = cells(r);
+    const id = a.attr("data-jgmt-sn") ?? "";
+    return { ext_id: id, kind: "노사", title: `[${td[1]}] ${clean(a.text())}`, posted_on: toDate(td[3] ?? ""), url: `${NLRC}/judgment/index.do#${id}` };
+  },
+);
+const nlrcSearch = (key: string, word: string): Source => ({
+  key, org: "노동위원회", name: `판정·결정 검색 「${word}」`, scope: "always", url: `${NLRC}/judgment/search/index.do`,
+  read: async () => {
+    const q = new URLSearchParams({ currentPage: "1", pQuery: word, key_end_fdate: "", key_end_tdate: "", key_comm_code: "all" });
+    for (const g of ["BH", "DR", "RP", "SP", "GJ", "ET"]) q.append("searchGubn[]", g);
+    return parseNlrcSearch(await request(`${NLRC}/judgment/search/list.do`, form(q)));
+  },
+});
+const nlrcMain: Source = {
+  key: "nlrc-main", org: "노동위원회", name: "주요 판정사례", scope: "labor", url: `${NLRC}/judgment/index.do`,
+  read: async (page) => {
+    const h = await request(`${NLRC}/mainJudgment/list.do`, form(new URLSearchParams({
+      jgmtDcsnSeCd: "65", dataSeCd: "", pageIndex: String(page), recordCountPerPage: "10", likeColumn: "TTL_NM", likeCondition: "" })));
+    return { ...must(h, parseNlrcMain(h)), more: true };
+  },
+};
+
+// ------------------------------------------------------------------ 감사원 (정책브리핑)
+
+/** 감사원 누리집은 목록을 robots 금지 경로에서 받아 쓰지 않는다. 같은 보도자료를 싣는 정책브리핑에서 읽는다 */
+export const parseKoreaPress = (html: string) => readRows(
+  html,
+  ($) => $("li").filter((_, li) => $(li).children("a[href*='pressReleaseView.do?newsId=']").find(".source span").length > 0),
+  (r) => {
+    const a = r.children("a");
+    const id = (a.attr("href") ?? "").match(/newsId=(\d+)/)?.[1] ?? "";
+    return { ext_id: id, kind: "감사", title: clean(a.find("strong").first().text()), posted_on: toDate(a.find(".source span").first().text()),
+      url: `https://www.korea.kr/briefing/pressReleaseView.do?newsId=${id}` };
+  },
+);
+const baiPress: Source = {
+  key: "bai-press", org: "감사원", name: "감사결과 보도자료 (정책브리핑)", scope: "other", url: "https://www.korea.kr/briefing/pressReleaseList.do?repCode=C00022",
+  read: async (page, since) => {
+    const today = new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10);
+    const h = await request(`https://www.korea.kr/briefing/pressReleaseList.do?${new URLSearchParams({
+      pageIndex: String(page), repCodeType: "", repCode: "C00022", startDate: since, endDate: today, srchWord: "", period: "" })}`);
+    return { ...must(h, parseKoreaPress(h)), more: true };
+  },
+};
+
+// ------------------------------------------------------------------ 다른 지방의회 (국회도서관 지방의정포털)
+
+const CLIK = "https://clik.nanet.go.kr";
+interface ClikRes { total?: string; list?: { row?: string }[] }
+/** 결과가 화면 스크립트의 eval([...]) 안에 있다. 실행하지 않고 글자로 꺼내 JSON 으로 읽는다 */
+export function clikJson(html: string): ClikRes {
+  const at = html.indexOf('eval([{"cnList"');
+  if (at < 0) throw new NoRows("검색 결과를 찾지 못했습니다. 화면 모양이 바뀌었을 수 있습니다");
+  let depth = 0, quoted = false;
+  for (let i = at + 5; i < html.length; i++) {
+    const c = html[i];
+    if (quoted) { if (c === "\\") i++; else if (c === '"') quoted = false; }
+    else if (c === '"') quoted = true;
+    else if (c === "[" || c === "{") depth++;
+    else if ((c === "]" || c === "}") && --depth === 0) return JSON.parse(html.slice(at + 5, i + 1))[0];
+  }
+  throw new Error("검색 결과가 중간에 끊겼습니다");
+}
+/** 발언 문장에는 이름이 많아 저장하지 않는다. 우리 경륜을 뜻하는 낱말이 나왔는지만 적는다 */
+export function parseClik(html: string): Page {
+  const json = clikJson(html);
+  const total = Number(String(json.total ?? "").replace(/[,\s]/g, "") || NaN);
+  if (!Array.isArray(json.list) || Number.isNaN(total)) throw new Error("응답 모양이 다릅니다");
+  if (total > 0 && json.list.length === 0) throw new Error(`총 ${total}건인데 목록이 비었습니다`);
+  const docs: Doc[] = [];
+  for (const { row } of json.list) {
+    const $ = cheerio.load(row ?? "");
+    const [, name = "", , day = "", , id = ""] = ($("input[name='check_box[]']").attr("value") ?? "").split("┼");
+    const posted_on = toDate(day);
+    if (!name || !id || !posted_on) continue;
+    const words = judge("speech", "", $("dd.text").text()).words;
+    docs.push({ ext_id: id, kind: "회의록·의안", title: `회의록: ${clean(name).replace(" 제0차", "")}`, posted_on,
+      url: `${CLIK}/minutes/viewer.do?collection=minutes&DOCID=${id}`, summary: words.length ? `발언에 나온 말: ${words.join(", ")}` : undefined });
+  }
+  return { docs, dropped: json.list.length - docs.length, emptyOk: total === 0, more: total > json.list.length };
+}
+const CLIK_WORDS = ["경륜장", "스포원", "레포츠파크", "경륜"];
+const clik = (key: string, org: string, code: string): Source => ({
+  key, org, name: "회의록 (국회도서관 지방의정포털)", scope: "speech", url: `${CLIK}/`,
+  // 회의가 끝나고 한 달 넘게 지나 실리기도 한다. 아는 글에서 멈추지 않고 최근 넉 달을 매번 다시 본다
+  read: async () => {
+    const from = new Date(Date.now() - 120 * 86400_000).toISOString().slice(0, 10);
+    const all = new Map<string, Doc>();
+    let dropped = 0;
+    for (const word of CLIK_WORDS) {
+      for (let page = 1; page <= 4; page++) {
+        const p = parseClik(await request(`${CLIK}/potal/search/searchList.do?${new URLSearchParams({ collection: "minutes", searchSelect: "Y", searchGubun: "pi",
+          sort: "MTG_DE/DESC", pageSize: "10", pageIndex: String(page), query: word, piSearch: `PQ@@MULTI_RASMBLY_ID@@${code}` })}`));
+        dropped += p.dropped;
+        for (const d of p.docs) if (!all.get(d.ext_id)?.summary) all.set(d.ext_id, d);
+        await new Promise((r) => setTimeout(r, 1000));
+        if (!p.more || p.docs.some((d) => d.posted_on! < from)) break;
+      }
+    }
+    return { docs: [...all.values()], dropped };
+  },
+});
+
+// ------------------------------------------------------------------ 시·도 누리집
+
+export const parseGwangmyeong = (html: string) => readRows(
+  html,
+  ($) => $("table tbody tr").filter((_, tr) => $(tr).find("a[onclick*='opDetail']").length > 0),
+  (r) => {
+    const a = r.find("a[onclick*='opDetail']");
+    const id = (a.attr("onclick") ?? "").match(/opDetail\('(\d+)'/)?.[1] ?? "";
+    const td = cells(r);
+    return { ext_id: id, kind: "고시·공고", title: clean(a.text()), posted_on: toDate(td[4] ?? ""), summary: td[1],
+      url: `https://www.gm.go.kr/pt/user/nftcBbs/BD_selectNftcBbsDetail.do?q_nftcBbsCode=1001&q_nftcBbsMgtno=${id}` };
+  },
+);
+/** 부서 칸에는 전화가 있어 읽지 않는다 */
+export const parseChangwonCity = (html: string) => readRows(
+  html,
+  ($) => $("table tbody tr").filter((_, tr) => $(tr).find("a[href*='not_ancmt_mgt_no=']").length > 0),
+  (r) => {
+    const a = r.find("a[href*='not_ancmt_mgt_no=']");
+    const id = (a.attr("href") ?? "").match(/not_ancmt_mgt_no=(\d+)/)?.[1] ?? "";
+    const td = cells(r);
+    return { ext_id: id, kind: "고시·공고", title: clean(a.text()), posted_on: toDate(td[4] ?? ""), summary: td[1],
+      url: `https://www.changwon.go.kr/cwportal/10310/10438/10439.web?amode=view&not_ancmt_mgt_no=${id}&section=gosi` };
+  },
+);
+export const parseGyeongnam = (html: string, list: string, kind: string) => readRows(
+  html,
+  ($) => $("table tbody tr").filter((_, tr) => $(tr).find("td.title a[href*='dataSid=']").length > 0),
+  (r) => {
+    const a = r.find("td.title a[href*='dataSid=']").first();
+    const id = (a.attr("href") ?? "").match(/dataSid=(\d+)/)?.[1] ?? "";
+    return { ext_id: id, kind, title: clean(a.text()), posted_on: toDate(r.find("td.date").text().trim()),
+      url: `${list.replace("/list.", "/view.")}&dataSid=${id}`, pinned: !/^\d+$/.test(r.find("td.num").text().trim()) };
+  },
+);
+const gwangmyeong: Source = {
+  key: "gm-notice", org: "광명시", name: "고시·공고 「경륜」", scope: "always", url: "https://www.gm.go.kr/",
+  read: async () => {
+    const h = await request(`https://www.gm.go.kr/pt/user/nftcBbs/BD_selectNftcBbsList.do?${new URLSearchParams({
+      q_nftcBbsCode: "1001", q_searchKeyTy: "1001", q_searchVal: "경륜", q_rowPerPage: "10", q_currPage: "1" })}`);
+    return must(h, parseGwangmyeong(h)); // 2024년 글이 늘 1건 나온다. 0건이면 화면이 바뀐 것이다
+  },
+};
+const changwonCity = (key: string, word: string): Source => ({
+  key, org: "창원시", name: `고시·공고 「${word}」`, scope: "always", url: "https://www.changwon.go.kr/",
+  read: async () => {
+    const h = await request(`https://www.changwon.go.kr/cwportal/10310/10438/10439.web?${new URLSearchParams({ cpage: "1", pbsDivision: "", stype: "title", upunit: "10", sstring: word })}`);
+    return must(h, parseChangwonCity(h));
+  },
+});
+/** robots.txt 가 이 두 게시판만, 이 순서의 주소로만 허용한다. 고시·공고 게시판은 금지다 */
+const gyeongnam = (key: string, name: string, query: string, kind: string): Source => {
+  const url = `https://www.gyeongnam.go.kr/board/list.gyeong?${query}`;
+  return { key: `gn-${key}`, org: "경남도", name, scope: "other", url,
+    read: async (page) => { const h = await request(page > 1 ? `${url}&startPage=${page}` : url); return { ...must(h, parseGyeongnam(h, url, kind)), more: true }; } };
+};
+
 export const SOURCES: Source[] = [
   alio("21026", "단체협약", "노사", "always"),
   alio("21025", "교섭창구 단일화", "노사", "always"),
@@ -395,24 +665,33 @@ export const SOURCES: Source[] = [
   council("cwc-lepo", "레포츠파크"),
   kcycle("press", "경륜경정총괄본부 보도자료", "/company/press", "보도자료"),
   kcycle("notice", "경륜경정총괄본부 공지", "/customerplaza/notice", "공지"),
+  bills("bill-keirin", "경륜"),
+  bills("bill-sports", "국민체육진흥법"),
+  bills("bill-gambling", "사행산업"),
+  minutes,
+  clik("clik-busan", "부산시의회", "051001"),
+  clik("clik-gyeongnam", "경남도의회", "055001"),
+  clik("clik-gwangmyeong", "광명시의회", "031005"),
+  gwangmyeong,
+  changwonCity("cw-notice-keirin", "경륜"),
+  changwonCity("cw-notice-lepo", "레포츠파크"),
+  gyeongnam("notice", "공지사항", "boardId=BBS_0000057&menuCd=DOM_000000135001001000", "공지"),
+  gyeongnam("press", "보도자료", "boardId=BBS_0000060&menuCd=DOM_000000135002001000", "보도자료"),
+  nlrcSearch("nlrc-keirin", "경륜"),
+  nlrcSearch("nlrc-spo1", "스포원"),
+  nlrcMain,
+  baiPress,
 ];
 
 /** 자동으로 읽지 않는 곳. 화면에 '사람이 확인'으로 정직하게 보여 준다 */
-const NO = "누리집이 자동 읽기를 금지해 직접 열어야 합니다";
-const LATER = "자동으로 읽는 방법을 아직 확인하지 못했습니다";
 export const MANUAL: { key: string; org: string; name: string; url: string; note: string }[] = [
   { key: "open-portal", org: "행정안전부", name: "정보공개포털 공문 검색 (여러 기관의 공문)", url: "https://www.open.go.kr/",
     note: "2026년 11월 12일부터 점검으로 닫혀 있습니다. 다시 열렸는지는 직접 열어 봐야 압니다" },
-  { key: "m-kspo", org: KSPO, name: "공단 누리집 공지·보도자료", url: "https://www.kspo.or.kr/", note: NO },
-  { key: "m-bill", org: "국회", name: "의안 (경륜·경정법)", url: "https://likms.assembly.go.kr/bill/", note: NO },
-  { key: "m-assembly", org: "국회", name: "회의록 (문화체육관광위원회)", url: "https://record.assembly.go.kr/", note: LATER },
-  { key: "m-gnc", org: "경남도의회", name: "회의록", url: "https://council.gyeongnam.go.kr/", note: NO },
-  { key: "m-bsc", org: "부산시의회", name: "회의록", url: "https://council.busan.go.kr/", note: "접속이 거절되어 멈췄습니다" },
-  { key: "m-busan", org: "부산시", name: "고시·공고", url: "https://www.busan.go.kr/", note: LATER },
-  { key: "m-changwon", org: "창원시", name: "고시·공고", url: "https://www.changwon.go.kr/", note: LATER },
-  { key: "m-gyeongnam", org: "경남도", name: "고시·공고", url: "https://www.gyeongnam.go.kr/", note: LATER },
-  { key: "m-gwangmyeong", org: "광명시", name: "고시·공고", url: "https://www.gm.go.kr/", note: LATER },
-  { key: "m-bai", org: "감사원", name: "감사결과", url: "https://www.bai.go.kr/", note: LATER },
-  { key: "m-nlrc", org: "노동위원회", name: "주요 판정", url: "https://www.nlrc.go.kr/", note: LATER },
-  { key: "m-cleaneye", org: "클린아이", name: "지방공기업 경영공시", url: "https://www.cleaneye.go.kr/", note: LATER },
+  { key: "m-bill", org: "국회", name: "의안 (경륜·경정법)", url: "https://likms.assembly.go.kr/bill/", note: "국회가 여는 자료 창구의 인증키를 넣으면 자동으로 읽습니다" },
+  { key: "m-assembly", org: "국회", name: "회의록 (문화체육관광위원회)", url: "https://record.assembly.go.kr/", note: "국회가 여는 자료 창구의 인증키를 넣으면 목록을 자동으로 읽습니다" },
+  { key: "m-gyeongnam", org: "경남도", name: "고시·공고", url: "https://www.gyeongnam.go.kr/", note: "고시·공고 게시판은 누리집이 자동 읽기를 금지합니다. 공지와 보도자료는 자동으로 읽습니다" },
+  { key: "m-busan", org: "부산시", name: "고시·공고", url: "https://www.busan.go.kr/", note: "누리집이 접속을 거절합니다. 공공데이터포털에서 활용신청을 하면 받을 수 있습니다" },
+  { key: "m-cleaneye", org: "클린아이", name: "지방공기업 경영공시", url: "https://www.cleaneye.go.kr/", note: "누리집은 자동 읽기를 금지합니다. 공공데이터포털에서 활용신청을 하면 받을 수 있습니다" },
+  { key: "m-kspo", org: KSPO, name: "공단 누리집 공지·규정 사전예고", url: "https://www.kspo.or.kr/",
+    note: "규정을 고치기 전 미리 알리는 글은 여기에만 있습니다. 의견을 낼 기간이 보통 20일 이상이니 2주에 한 번 열어 보세요. 자동 읽기는 금지되어 있습니다" },
 ];

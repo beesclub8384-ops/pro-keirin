@@ -19,17 +19,24 @@ const X = [
 /** 의회 발언의 '경륜'은 연륜이라는 뜻일 때가 있다. 이 낱말이 함께 있어야 우리 경륜으로 본다 */
 const KEIRIN = ["레포츠파크", "스포원", "경륜장", "경륜공단", "경륜사업", "경륜운영", "경륜특별회계", "경륜선수", "경륜경정", "경륜본부", "특별회계"];
 
+const LABOR = ["공정대표", "교섭대표", "교섭단위", "교섭창구", "교섭요구", "부당노동행위", "근로시간면제", "노조사무실", "경륜"];
+
 /** 위원회 자기 이름은 낱말로 치지 않는다 (모든 제목에 들어 있다) */
 const flat = (s: string) => s.replace(/[\s·ㆍ.,()[\]「」]/g, "").replaceAll("사행산업통합감독위원회", "");
 const found = (s: string, words: string[]) => words.filter((w) => s.includes(w));
 
 /** always: 언제나 볼 것 / own: 기관 자체가 경륜인 곳 / other: 넓은 기관 / speech: 회의 발언 검색 */
-export type Scope = "always" | "own" | "other" | "speech";
+/** labor: 다른 회사의 노동 판정. 노조와 교섭에 관한 것만 볼 것 */
+export type Scope = "always" | "own" | "other" | "speech" | "labor";
 
 export function judge(scope: Scope, title: string, summary = ""): { hit: boolean; words: string[] } {
   const t = flat(title);
   if (scope === "speech") {
     const words = found(flat(`${title} ${summary}`), KEIRIN);
+    return { hit: words.length > 0, words };
+  }
+  if (scope === "labor") {
+    const words = found(t, LABOR);
     return { hit: words.length > 0, words };
   }
   const a = found(t, A);

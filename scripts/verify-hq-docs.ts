@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { judge, mask, maskNames } from "../src/lib/collect/relevance";
 import { readSource } from "../src/lib/collect/run";
 import {
-  MANUAL, SOURCES, parseAlio, parseBiscoBoard, parseBiscoContracts, parseCouncil, parseG2b, parseKcycle, parseLepo, parseMcst,
-  parseNgcc, toDate, type Page, type Source,
+  BANNED, MANUAL, SOURCES, assemblyAge, assemblyRows, parseChangwonCity, parseClik, parseGwangmyeong, parseGyeongnam, parseMinutes, parseAlio, parseBills, parseBiscoBoard, parseBiscoContracts, parseCouncil, parseG2b, parseKcycle,
+  parseKoreaPress, parseLepo, parseMcst, parseNgcc, parseNlrcMain, parseNlrcSearch, toDate, type Page, type Source,
 } from "../src/lib/collect/sources";
 
 const tests: [string, () => void | Promise<void>][] = [
@@ -56,6 +56,57 @@ const tests: [string, () => void | Promise<void>][] = [
     const s = parseCouncil(`<div class="msr_list"><ul><li><span class="subject"><b>[임시회의록]</b>제157회 제5차 기획행정위원회(2026.12.02 수요일)</span><span class="keywordsubject"><a href="/cms/v.do?mntsId=9768&amp;x#pos1">경륜특별회계</a></span></li></ul></div>`).docs[0];
     assert.deepEqual([s.ext_id, s.posted_on, s.title], ["9768", "2026-12-02", "회의록: 제157회 제5차 기획행정위원회(2026.12.02 수요일)"]);
   }],
+  ["국회 의안·회의록", () => {
+    const wrap = (total: number, row: object[]) => ({ S: [{ head: [{ list_total_count: total }, { RESULT: { CODE: "INFO-000" } }] }, { row }] });
+    const row = { BILL_NO: "2224322", BILL_NAME: "경륜·경정법 일부개정법률안", PROPOSE_DT: "2026-12-23", PROPOSER: "홍길동의원 등 11인", PASS_GUBUN: "계류의안", PROC_RESULT_CD: null, LINK_URL: "http://likms.assembly.go.kr/bill/x" };
+    const p = parseBills(assemblyRows(wrap(1, [row]), "S"), "경륜");
+    assert.deepEqual([p.docs[0].ext_id, p.docs[0].posted_on, p.docs[0].summary], ["2224322", "2026-12-23", "의안번호 2224322, 계류의안"]);
+    assert.ok(!JSON.stringify(p).includes("홍길동"));
+    assert.throws(() => parseBills([{ ...row, BILL_NAME: "다른 법" }], "경륜"), /찾지 않은/);
+    assert.deepEqual(assemblyRows({ RESULT: { CODE: "INFO-200" } }, "S"), []);
+    assert.throws(() => assemblyRows({ RESULT: { CODE: "ERROR-290" } }, "S"), /ERROR-290/);
+    assert.throws(() => assemblyRows(wrap(81, Array(5).fill(row)), "S"), /5건만/); // 인증키가 틀렸을 때
+    assert.throws(() => assemblyRows({}, "S"));
+    const m = { CONFER_NUM: 57932, TITLE: "제22대 제440회 제2차 문화체육관광위원회 (2026년 12월 14일)", COMM_NAME: "문화체육관광위원회", CONF_DATE: "2026-12-14", CONF_LINK_URL: "https://a.kr/" };
+    const q = parseMinutes([{ ...m, SUB_NAME: "1. 경륜·경정법 일부개정법률안(홍길동의원 대표발의)" }, { ...m, SUB_NAME: "2. 청원" }], "문화체육관광위원회");
+    assert.deepEqual([q.docs.length, q.docs[0].ext_id], [1, "57932"]);
+    assert.ok(q.docs[0].title.endsWith("- 경륜·경정법") && !JSON.stringify(q).includes("홍길동"));
+    assert.ok(judge("other", q.docs[0].title).hit);
+    assert.throws(() => parseMinutes([{ ...m, COMM_NAME: "법제사법위원회" }], "문화체육관광위원회"), /다른 위원회/);
+    assert.deepEqual([assemblyAge(Date.UTC(2026, 11, 26)), assemblyAge(Date.UTC(2028, 4, 29)), assemblyAge(Date.UTC(2028, 4, 30)), assemblyAge(Date.UTC(2032, 5, 10))], [22, 22, 23, 24]);
+  }],
+  ["노동위원회·감사원", () => {
+    const sec = (n: number, dl = "") => `<div class="C_body"><ul class="Cmenu_Title"><li>교섭단위 결정</li><li>(총<strong class="pc_blue">${n}</strong>건)</li></ul>${dl}</div>`;
+    const dl = `<dl class="C_Cts"><dt class="tit"><a href="javascript:;" data-event="click-detail" data-k2="02_2022DAWI5"><strong class="pc_yellow"> 부산지방노동위원회 </strong><span> 2022단위5 </span><span> ○ ○ ○ 교섭단위 분리 결정 신청 </span></a><em class="date"> 2022-11-28 </em><em class="date"> &nbsp;|&nbsp;전부인정&nbsp;|&nbsp; </em></dt></dl>`;
+    const p = parseNlrcSearch(sec(1, dl) + sec(0));
+    assert.deepEqual([p.docs[0].title, p.docs[0].posted_on, p.docs[0].summary, p.dropped], ["부산지방노동위원회 2022단위5 교섭단위 분리 결정 신청", "2022-11-28", "2022단위5, 전부인정", 0]);
+    assert.equal(parseNlrcSearch(sec(0) + sec(0)).emptyOk, true);
+    assert.equal(parseNlrcSearch(sec(12, dl)).dropped, 11); // 화면이 일부만 보여 주면 실패로 드러난다
+    assert.throws(() => parseNlrcSearch("<html><body>안내</body></html>"));
+    const m = parseNlrcMain(`<table><tbody><tr><td> 425 </td><td><span> 교섭요구공고 </span></td><td class="al"><a data-jgmt-sn="15139"> 공고할 의무가 있다고 결정한 사례 </a></td><td> 2026-12-10 </td></tr></tbody></table>`).docs[0];
+    assert.deepEqual([m.ext_id, m.title, m.posted_on], ["15139", "[교섭요구공고] 공고할 의무가 있다고 결정한 사례", "2026-12-10"]);
+    assert.ok(judge("labor", m.title).hit);
+    assert.ok(!judge("labor", "[징계해고] 징계양정이 과하여 부당하다고 판정한 사례").hit);
+    const k = parseKoreaPress(`<ul><li><a href="/briefing/pressReleaseView.do?newsId=156795332&amp;pageIndex=1"><span class="text"><strong>정기감사</strong><span class="source"><span>2026-12-24</span><span>감사원</span></span></span></a></li><li><a href="/briefing/pressReleaseView.do?newsId=1&amp;pWise=sub">곁글</a></li></ul>`);
+    assert.deepEqual([k.docs.length, k.dropped, k.docs[0].posted_on, k.docs[0].url], [1, 0, "2026-12-24", "https://www.korea.kr/briefing/pressReleaseView.do?newsId=156795332"]);
+  }],
+  ["지방의회·시도", () => {
+    const li = (name: string, id: string, text: string) => ({ row: `<li><input type="checkbox" name="check_box[]" value="지방의회 회의록┼${name}┼부산광역시의회┼2026-11-13┼┼${id}┼minutes┼110"/><dd class="bg text">${text}</dd></li>` });
+    const page = (total: string, list: object[]) => `<script>var a = "x"; var result  = eval(${JSON.stringify([{ cnList: { cnList: "a]}" }, total, list }])}); foo();</script>`;
+    const p = parseClik(page(" 1,126", [li("부산광역시의회 제10대 341회 제0차 행정문화위원회", "R1", "아! <font>스포원</font>! 홍길동 위원"), li("부산광역시의회 제10대 341회 제2차 본회의", "R2", "연륜과 경륜을 갖춘 분")]));
+    assert.deepEqual([p.docs.length, p.docs[0].title, p.docs[0].summary, p.docs[1].summary, p.more], [2, "회의록: 부산광역시의회 제10대 341회 행정문화위원회", "발언에 나온 말: 스포원", undefined, true]);
+    assert.ok(!JSON.stringify(p).includes("홍길동"));
+    assert.deepEqual(p.docs.map((d) => judge("speech", d.title, d.summary).hit), [true, false]);
+    assert.equal(parseClik(page(" 0", [])).emptyOk, true);
+    assert.throws(() => parseClik(page(" 5", [])), /비었습니다/);
+    assert.throws(() => parseClik("<html></html>"), /찾지 못했습니다/);
+    const g = parseGwangmyeong(`<table><tbody><tr><td>1</td><td>광명시 고시 제2024-63호</td><td><a onclick="opDetail('55565')">경륜장 실시계획(변경)인가 고시</a></td><td>도시계획과</td><td> 2024-02-19</td><td>236</td></tr></tbody></table>`).docs[0];
+    assert.deepEqual([g.ext_id, g.posted_on], ["55565", "2024-02-19"]);
+    const c = parseChangwonCity(`<table><tbody><tr><td>1</td><td>창원시 고시 제2021-156호</td><td><a href="?amode=view&amp;not_ancmt_mgt_no=147466&amp;cpage=1">상임이사 모집 공고</a></td><td>예산담당관 (055-225-0000)</td><td> 2021-06-18 </td><td>20210618~</td></tr></tbody></table>`).docs[0];
+    assert.deepEqual([c.ext_id, c.posted_on, JSON.stringify(c).includes("055-225")], ["147466", "2021-06-18", false]);
+    const n = parseGyeongnam(`<table><tbody><tr><td class="num"> 10415 </td><td class="title"><a href="/board/view.gyeong?boardId=B&amp;dataSid=42437917">소식지</a></td><td class="date">26.12.24</td></tr></tbody></table>`, "https://www.gyeongnam.go.kr/board/list.gyeong?boardId=B&menuCd=D", "공지").docs[0];
+    assert.deepEqual([n.posted_on, n.url, n.pinned], ["2026-12-24", "https://www.gyeongnam.go.kr/board/view.gyeong?boardId=B&menuCd=D&dataSid=42437917", false]);
+  }],
   ["조용한 실패 막기", async () => {
     const doc = (i: number) => ({ ext_id: String(i), kind: "공지", title: `글 ${i}`, posted_on: "2026-12-01", url: "https://a.kr/" });
     const src = (read: (p: number) => Page): Source => ({ key: "t", org: "o", name: "n", url: "https://a.kr/", scope: "other", read: async (p) => read(p) });
@@ -101,8 +152,7 @@ const tests: [string, () => void | Promise<void>][] = [
   ["자료원 목록", () => {
     const keys = [...SOURCES, ...MANUAL].map((s) => s.key);
     assert.equal(new Set(keys).size, keys.length);
-    const banned = ["likms.assembly.go.kr", "www.kspo.or.kr", "council.gyeongnam.go.kr", "www.spo1.or.kr", "council.busan.go.kr", "www.open.go.kr"];
-    for (const s of SOURCES) assert.ok(!banned.includes(new URL(s.url).hostname), `자동 읽기 금지 누리집: ${s.key}`);
+    for (const s of SOURCES) assert.ok(!BANNED.includes(new URL(s.url).hostname), `자동 읽기 금지 누리집: ${s.key}`);
   }],
 ];
 

@@ -60,12 +60,13 @@ export async function readSource(src: Source, since: string, known: (ids: string
 
 export async function collect(sb: SupabaseClient | null, runner: Runner, only?: string[]): Promise<Outcome[]> {
   const started = Date.now();
-  const list = SOURCES.filter((s) => (!only?.length || only.includes(s.key)) && !(runner === "vercel" && s.pcOnly));
+  const on = SOURCES.filter((s) => !s.needs || process.env[s.needs]); // 인증키가 없는 자료원은 쉰다
+  const list = on.filter((s) => (!only?.length || only.includes(s.key)) && !(runner === "vercel" && s.pcOnly));
   const checks = new Map<string, { ok: boolean; error: string | null; runner: string; checked_at: string }[]>();
 
   if (sb) {
     const rows = [
-      ...SOURCES.map(({ key, org, name, url, pcOnly }) => ({ key, org, name, url, auto: true, note: null as string | null, stale_hours: pcOnly ? STALE_H.pc : STALE_H.server })),
+      ...on.map(({ key, org, name, url, pcOnly }) => ({ key, org, name, url, auto: true, note: null as string | null, stale_hours: pcOnly ? STALE_H.pc : STALE_H.server })),
       ...MANUAL.map((m) => ({ ...m, auto: false, stale_hours: STALE_H.server })),
     ];
     const up = await sb.from("hq_sources").upsert(rows, { onConflict: "key" });
