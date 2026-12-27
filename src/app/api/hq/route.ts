@@ -5,7 +5,7 @@ import { createAdminClient, fetchAllRows } from "@/lib/supabase";
 import {
   CASE_STATUS, DOC_ORG, DOC_PAGE, DOC_VIEWS, KINDS, LABELS, LEVELS, ORGS, OUTCOMES, OPTION_OUTCOMES, RESULTS, TIERS, VERIFIED, WATCH_RESULTS,
   snoozeDate, todayKst,
-  type HqAudit, type HqCase, type HqCaseSuggest, type HqFlow, type HqLink, type HqNotice, type HqNoticeState, type HqRecordLinks, type HqTopic, type HqTopicDoc, type HqDoc, type HqDuesCount, type HqDuesImport, type HqEvent, type HqForecast, type HqInbox, type HqIntake, type HqOption, type HqPattern, type HqPayout, type HqRule, type HqRun, type HqSource, type HqUnionData, type HqUnit, type HqUnitEvent, type HqWatch,
+  type HqAudit, type HqCase, type HqCaseSuggest, type HqFlow, type HqHealth, type HqLink, type HqNotice, type HqNoticeState, type HqRecordLinks, type HqTopic, type HqTopicDoc, type HqDoc, type HqDuesCount, type HqDuesImport, type HqEvent, type HqForecast, type HqInbox, type HqIntake, type HqOption, type HqPattern, type HqPayout, type HqRule, type HqRun, type HqSource, type HqUnionData, type HqUnit, type HqUnitEvent, type HqWatch,
 } from "@/lib/hq";
 
 /**
@@ -82,7 +82,7 @@ function send(req: Request, result: unknown): Response {
 }
 
 /** 화면이 쓰는 칸만 받는다 */
-const EVENT_COLS = "id, case_id, org, dept, kind, happened_on, due_on, due_confirmed, body, label, verified, source_text, source_url, record_id, file_id, outcome, outcome_note, voided_at, void_reason, ask, snooze_until, checked_on";
+const EVENT_COLS = "id, case_id, org, dept, kind, happened_on, due_on, due_confirmed, body, label, verified, source_text, source_url, record_id, file_id, outcome, outcome_note, voided_at, void_reason, ask, snooze_until, checked_on, has_inference";
 
 async function run(b: Body): Promise<unknown> {
   const sb = createAdminClient();
@@ -160,6 +160,12 @@ async function run(b: Body): Promise<unknown> {
       const { data, error } = await sb.rpc("hq_flow", { p_today: todayKst() });
       if (error) throw new Error(error.message);
       return { rows: data as HqFlow[] };
+    }
+
+    case "health": {
+      const { data, error } = await sb.rpc("hq_health", { p_today: todayKst() });
+      if (error) throw new Error(error.message);
+      return { rows: data as HqHealth[] };
     }
 
     // 주제와 주제마다 이어진 기록 번호. 기록 본문은 화면이 이미 갖고 있다

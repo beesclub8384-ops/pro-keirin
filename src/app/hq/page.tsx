@@ -9,10 +9,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   CASE_STATUS, KINDS, LABELS, LEVELS, OPTION_OUTCOMES, ORGS, RESULTS, TARGET_ORGS, TIERS, VERIFIED, WATCH_RESULTS,
   daysBetween, needsAnswer, todayKst,
-  type HqData, type HqEvent, type HqForecast, type HqOption, type HqSignal, type HqSignalData, type HqWatch,
+  type HqData, type HqEvent, type HqForecast, type HqHealth, type HqOption, type HqSignal, type HqSignalData, type HqWatch,
 } from "@/lib/hq";
 import { Connect, Linked } from "./connect";
 import { FileBox, OpenOriginal, useFiles } from "./file-box";
+import { Health } from "./health";
 import { Intake } from "./intake";
 import { CaseChain, FindAll, Now, RecordLinks, RecordSheet } from "./now";
 import { OrgUnits } from "./org-units";
@@ -59,6 +60,7 @@ function dday(due: string, today: string): string {
 const TONE: Record<string, string> = {
   사실: "bg-blue-100 text-blue-900 dark:bg-blue-950 dark:text-blue-200",
   "상대 주장": "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200",
+  "추정 섞임": "bg-violet-100 text-violet-900 dark:bg-violet-950 dark:text-violet-200",
   추정: "bg-violet-100 text-violet-900 dark:bg-violet-950 dark:text-violet-200",
   의견: "bg-muted text-foreground",
   지킴: "bg-green-100 text-green-900 dark:bg-green-950 dark:text-green-200",
@@ -192,6 +194,7 @@ function EventItem({ e, data, today, act, showCase }: {
         <span className="font-medium text-foreground">{e.org}{e.dept ? ` ${e.dept}` : ""}</span>
         <span>{fmtDate(e.happened_on)}</span>
         <Tag>{e.label}</Tag>
+        {e.has_inference && <Tag>추정 섞임</Tag>}
         {e.verified !== "교차확인" && <Tag>{e.verified}</Tag>}
         {e.outcome && <Tag>{e.outcome}</Tag>}
       </div>
@@ -592,6 +595,8 @@ export default function HqPage() {
   const [caseId, setCaseId] = useState<number | null>(null);
   const [sig, setSig] = useState<HqSignalData | null>(null);
   const [sigError, setSigError] = useState("");
+  const [health, setHealth] = useState<HqHealth[] | null>(null);
+  const [healthError, setHealthError] = useState("");
   const box = useFiles(password);
   const [shown, setShown] = useState(20);
 
@@ -612,6 +617,9 @@ export default function HqPage() {
   /** 자동 점검은 몇 초 걸려서 화면을 막지 않고 따로 불러온다 */
   function loadSignals(pw: string) {
     setSigError("");
+    postApi<{ rows: HqHealth[] }>({ action: "health", password: pw })
+      .then((r) => { setHealth(r.rows); setHealthError(""); })
+      .catch((e) => setHealthError(e instanceof Error ? e.message : String(e)));
     postApi<HqSignalData>({ action: "signals", password: pw })
       .then((s) => {
         setSig(s);
@@ -766,6 +774,7 @@ export default function HqPage() {
           <Now data={data} today={today} password={password} drafts={drafts} open={openRecord} goCase={goCase} goTab={goTab} jump={jump} />
           <div id="hq-more" className="scroll-mt-28" />
           <AskPanel asks={asks} today={today} act={act} goCase={goCase} />
+          <Health rows={health} error={healthError} />
           <details className="scroll-mt-28 rounded-xl border px-4 py-3">
             <summary className="cursor-pointer text-base font-semibold">자세히 보기 (날짜, 소식, 자동 점검, 자료 모으기)</summary>
             <div className="mt-3 space-y-4">

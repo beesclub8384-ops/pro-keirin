@@ -53,6 +53,8 @@ export interface HqEvent {
   snooze_until: string | null;
   /** 원문과 맞춰 본 날 */
   checked_on: string | null;
+  /** 「사실」 본문에 우리 해석이나 추정이 섞였나. null 은 아직 안 봄 */
+  has_inference: boolean | null;
 }
 
 export interface HqForecast {
@@ -515,4 +517,12 @@ export interface HqNotice {
   title: string;
   posted_on: string | null;
   url: string | null;
+}
+
+/** 상황실이 스스로 하는 점검 한 줄 (DB 함수 hq_health) */
+export interface HqHealth {
+  name: string;
+  ok: boolean;
+  value: string;
+  note: string;
 }
