@@ -249,6 +249,7 @@ async function main() {
   const rows = all.filter((r) => r.race_year !== null);
   const skipped = all.length - rows.length;
   console.log(`  매핑: ${rows.length}건 (스킵 ${skipped}건: race_year 파싱 실패)`);
+  if (skipped) console.warn(`  연도를 못 읽어 저장하지 않은 번호: ${all.filter((r) => r.race_year === null).map((r) => r.no).join(", ")}`);
 
   let saved = 0;
   let failed = false;

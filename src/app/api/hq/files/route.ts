@@ -1,4 +1,5 @@
 import { after, NextResponse } from "next/server";
+import { gate } from "@/lib/gate";
 import { createAdminClient } from "@/lib/supabase";
 import { readFile } from "@/lib/hq-reader";
 import {
@@ -39,11 +40,8 @@ export async function POST(req: Request) {
   if (!body || typeof body !== "object") {
     return NextResponse.json({ error: "요청 형식이 올바르지 않습니다" }, { status: 400 });
   }
-  const expected = process.env.RECORDS_PASSWORD;
-  if (!expected) return NextResponse.json({ error: "서버에 비밀번호(RECORDS_PASSWORD)가 설정되지 않았습니다" }, { status: 500 });
-  if (typeof body.password !== "string" || body.password !== expected) {
-    return NextResponse.json({ error: "비밀번호가 틀렸습니다" }, { status: 401 });
-  }
+  const denied = await gate(req, body.password);
+  if (denied) return denied;
   try {
     return NextResponse.json(await run(body));
   } catch (e) {
@@ -170,12 +168,15 @@ async function run(b: Body): Promise<unknown> {
       if (!claimed.length) throw new BadInput("이미 처리한 자료입니다. 새로고침해주세요");
       let written = false;
       try {
-        if (useNew) {
+        if (useNew && f.case_id) caseId = f.case_id; // 앞서 만들다 멈춘 사건이 있으면 다시 쓴다
+        else if (useNew) {
           const n = draft.new_case!;
           const { data, error } = await sb.from("hq_cases")
             .insert({ title: n.title, orgs: [n.org], goal: n.goal || null, summary: n.summary || null }).select("id").single();
           if (error) throw new Error(error.message);
           caseId = data.id;
+          const { error: linkError } = await sb.from("hq_files").update({ case_id: caseId }).eq("id", f.id);
+          if (linkError) throw new Error(linkError.message);
         }
         const source = `자료함 ${f.id}번 「${draft.title}」`;
         const events = draft.events.filter((_, i) => pickE.has(i)).map((e) => ({

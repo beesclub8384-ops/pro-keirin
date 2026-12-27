@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { RecordLinks } from "./now";
 import type { HqPattern } from "@/lib/hq";
 
 /** 상황실 「기관」 탭의 절차·달력 보기: 상대가 일하는 순서와 해마다 오는 일 */
@@ -31,7 +32,7 @@ function months(p: HqPattern): string | null {
   return p.month_from === p.month_to ? `${p.month_from}월` : `${p.month_from}월~${p.month_to}월`;
 }
 
-function PatternItem({ p, soon }: { p: HqPattern; soon: boolean }) {
+function PatternItem({ p, soon, open }: { p: HqPattern; soon: boolean; open: (id: number) => void }) {
   return (
     <li className="space-y-1 px-3 py-2">
       <p className="text-base font-medium break-keep">
@@ -45,12 +46,13 @@ function PatternItem({ p, soon }: { p: HqPattern; soon: boolean }) {
         {p.typical_days && ` · 걸린 기간 ${p.typical_days}일쯤`}
       </p>
       {p.note && <p className="text-sm text-muted-foreground break-keep">{p.note}</p>}
-      <p className="text-sm text-muted-foreground">근거 기록: {p.basis_events.map((id) => `${id}번`).join(", ")}</p>
+      <p className="text-sm text-muted-foreground">근거 기록</p>
+      <RecordLinks ids={p.basis_events} open={open} />
     </li>
   );
 }
 
-export function Patterns({ password }: { password: string }) {
+export function Patterns({ password, open }: { password: string; open: (id: number) => void }) {
   const [patterns, setPatterns] = useState<HqPattern[] | null>(null);
   const [error, setError] = useState("");
 
@@ -87,13 +89,13 @@ export function Patterns({ password }: { password: string }) {
               {flows.length > 0 && (
                 <>
                   <p className="text-sm font-medium">일하는 순서</p>
-                  <ul className="divide-y rounded-md border">{flows.map((p) => <PatternItem key={p.id} p={p} soon={soon(p)} />)}</ul>
+                  <ul className="divide-y rounded-md border">{flows.map((p) => <PatternItem key={p.id} p={p} soon={soon(p)} open={open} />)}</ul>
                 </>
               )}
               {yearly.length > 0 && (
                 <>
                   <p className="text-sm font-medium">해마다 오는 일</p>
-                  <ul className="divide-y rounded-md border">{yearly.map((p) => <PatternItem key={p.id} p={p} soon={soon(p)} />)}</ul>
+                  <ul className="divide-y rounded-md border">{yearly.map((p) => <PatternItem key={p.id} p={p} soon={soon(p)} open={open} />)}</ul>
                 </>
               )}
             </section>

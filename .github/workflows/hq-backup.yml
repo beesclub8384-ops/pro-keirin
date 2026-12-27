@@ -3,6 +3,9 @@ name: HQ Backup (상황실 사본을 DB 바깥에)
 # 상황실(hq_) 표 사본을 하루 한 번 이 PC의 폴더에 남긴다.
 # DB 안 사본은 KST 04:30 에 만들어진다. 그 뒤인 KST 05:10 = UTC 20:10 에 건다.
 # PC 가 꺼져 있으면 켜질 때까지 기다렸다가 돈다 (GitHub 가 하루까지 기다려 준다).
+permissions:
+  contents: read
+
 on:
   schedule:
     - cron: '10 20 * * *'

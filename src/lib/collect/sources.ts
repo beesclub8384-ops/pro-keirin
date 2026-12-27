@@ -39,6 +39,8 @@ export interface Source {
   url: string;
   scope: Scope;
   maxPages?: number;
+  /** 아는 글이 나와도 이 쪽까지는 읽는다. 옛 날짜로 늦게 올라오는 곳에 쓴다 */
+  overlap?: number;
   /** 서울 서버에서는 연결이 안 되어 사무실 PC 만 읽는 곳 (2026-12-26 시험: 차단 안내 없이 시간 초과) */
   pcOnly?: boolean;
   /** 이 환경변수(인증키)가 있을 때만 읽는다 */
@@ -834,9 +836,9 @@ export const SOURCES: Source[] = [
   alio("B1300", "기관장 평가결과", "평가", "always"),
   alio("32135", "경영상 부담이 될 사항", "공시", "always"),
   alioFixed,
-  { ...g2b("g2b-kspo", KSPO, "공단 본부 입찰·계약 (나라장터)", "kspo", "", "B551014 IN0100000040924"), maxPages: 5 },
+  { ...g2b("g2b-kspo", KSPO, "공단 본부 입찰·계약 (나라장터)", "kspo", "", "B551014 IN0100000040924"), maxPages: 5, overlap: 4 },
   g2bKcycle,
-  g2b("g2b-keirin", "나라장터", "모든 기관의 「경륜」 입찰·계약", "always", "경륜"),
+  { ...g2b("g2b-keirin", "나라장터", "모든 기관의 「경륜」 입찰·계약", "always", "경륜"), overlap: 2 },
   g2b("g2b-lepo", LEPO, "입찰·계약 (나라장터)", "own", "", "IN0100000104368 B554413"),
   lepo("open", "정보공개 (이사회·감사·수의계약)", "이사회"),
   lepo("cast", "보도자료", "보도자료"),

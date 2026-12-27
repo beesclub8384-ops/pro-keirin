@@ -53,7 +53,7 @@ export function Intake({ password, stamp }: { password: string; stamp: unknown }
   return (
     <Card className="border-primary">
       <CardContent className="py-3">
-        <details open>
+        <details>
           <summary className="cursor-pointer text-lg font-semibold break-keep">
             자료 수집 현황
             {data && <span className="mt-1 block text-base">전체 기록 {num(data.events)}건, 태양이 해 줄 일 {todo}가지</span>}

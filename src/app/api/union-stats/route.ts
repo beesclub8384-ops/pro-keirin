@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { gate } from "@/lib/gate";
 import { createAdminClient, fetchAllRows } from "@/lib/supabase";
 
 /**
@@ -81,16 +82,8 @@ export async function POST(req: Request) {
   }
 
   // 1) 비밀번호 검증 — 어떤 action 이든 이 관문을 먼저 통과해야 한다
-  const expected = process.env.RECORDS_PASSWORD;
-  if (!expected) {
-    return NextResponse.json(
-      { error: "서버에 비밀번호(RECORDS_PASSWORD)가 설정되지 않았습니다" },
-      { status: 500 },
-    );
-  }
-  if (!body.password || body.password !== expected) {
-    return NextResponse.json({ error: "비밀번호가 틀렸습니다" }, { status: 401 });
-  }
+  const denied = await gate(req, body.password);
+  if (denied) return denied;
 
   // 2) action 분기
   try {

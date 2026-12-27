@@ -22,7 +22,10 @@ function errText(e: unknown): string {
 
 /** 볼 것인지 가리고 전화·이메일을 지운다 */
 const finish = (src: Source, list: Doc[]) => list.map((d) => {
-  const { hit, words } = judge(src.scope, d.title, d.summary);
+  const j = judge(src.scope, d.title, d.summary);
+  // 감사원 자료는 우리 상대를 감독하는 기관의 이름만 나와도 본다
+  const near = src.key === "bai-press" && /부산|경상남도|경남|창원|광명시|문화체육관광부/.test(d.title);
+  const { hit, words } = near ? { hit: true, words: [...j.words, "관할 기관 감사"] } : j;
   return { ext_id: d.ext_id, kind: d.kind, posted_on: d.posted_on, url: d.url, title: mask(d.title).slice(0, 500), summary: d.summary ? mask(src.scope === "speech" ? maskNames(d.summary) : d.summary).slice(0, 500) : null, hit, words };
 });
 
@@ -88,7 +91,11 @@ export async function readSource(src: Source, since: string, known: (ids: string
     // 아는 글이 하나라도 나오면 지난번에 읽은 곳까지 온 것이다. 고정 글은 늘 아는 글이라 뺀다
     const free = p.docs.filter((d) => !d.pinned).map((d) => d.ext_id);
     const seen = await known(free);
-    if (free.length === 0 || seen.size > 0) break;
+    if (free.length === 0) break;
+    if (seen.size > 0) {
+      if (page >= (src.overlap ?? 1) || !p.more) break;
+      continue; // 옛 날짜로 늦게 올라온 것을 찾으려고 정한 쪽까지는 더 읽는다
+    }
     if (!p.more || page === max) { gap = true; break; }
   }
   const total = all.size + dropped;

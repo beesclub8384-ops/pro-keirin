@@ -3,6 +3,9 @@ name: HQ Notices (상황실 부산·창원 공지)
 # 부산(spo1)·창원(lepopark) 공지 목록 첫 화면을 하루 한 번 읽는다.
 # KST 21:17 = UTC 12:17. GitHub 예약은 몇 시간씩 밀리므로 전날 밤에 걸어 다음 날 아침 7시 확인에 맞춘다.
 # 부산 누리집은 해외 접속을 막을 수 있어 국내 PC(self-hosted)에서 돌린다.
+permissions:
+  contents: read
+
 on:
   schedule:
     - cron: '17 12 * * *'

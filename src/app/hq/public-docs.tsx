@@ -5,7 +5,7 @@ import { ExternalLink, Search } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { DOC_PAGE, DOC_VIEWS, type HqCase, type HqDoc, type HqSource } from "@/lib/hq";
+import { DOC_PAGE, DOC_VIEWS, type HqCase, type HqDoc, type HqNotice, type HqNoticeState, type HqSource } from "@/lib/hq";
 
 /** 상황실 「공공자료」 탭: 공공기관이 공개한 자료를 찾아보고 사건에 넣는다 */
 
@@ -55,6 +55,33 @@ function SourceStatus({ sources, error }: { sources: HqSource[] | null; error: s
       </button>
       {open && <ul>{[...bad, ...auto.filter((s) => s.state !== "확인 못 함"), ...sources.filter((s) => !s.auto)].map(line)}</ul>}
     </div>
+  );
+}
+
+/** 부산·창원 공지 게시판. 사무실 PC 가 하루 한 번 읽는다 */
+function Notices({ state, notices }: { state: HqNoticeState[]; notices: HqNotice[] }) {
+  const bad = state.filter((s) => s.state !== "확인함");
+  return (
+    <details className="rounded-md border px-3 py-2">
+      <summary className="min-h-9 cursor-pointer text-base font-semibold break-keep">
+        부산·창원 공지 게시판 {state.length}곳{bad.length > 0 ? <span className="text-destructive">, 확인 못 함 {bad.length}곳</span> : ", 모두 확인"}
+      </summary>
+      <ul className="py-1 text-sm text-muted-foreground">
+        {state.map((s) => (
+          <li key={`${s.org}${s.board}`} className={s.state === "확인함" ? "" : "font-medium text-destructive"}>
+            {s.org} {s.board}: {s.state}{s.last_ok_at ? `, 마지막 성공 ${when(s.last_ok_at)}` : ""}{s.error ? ` (${s.error})` : ""}
+          </li>
+        ))}
+      </ul>
+      <ul className="divide-y">
+        {notices.map((n) => (
+          <li key={n.id} className="py-2">
+            <p className="text-sm text-muted-foreground">{n.org} {n.board}, {day(n.posted_on)}</p>
+            {n.url ? <a href={n.url} target="_blank" rel="noreferrer" className="text-base underline break-keep">{n.title}</a> : <p className="text-base break-keep">{n.title}</p>}
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
@@ -118,6 +145,7 @@ function DocItem({ d, src, cases, password, onTaken }: {
 export function PublicDocs({ password, cases, onTaken }: { password: string; cases: HqCase[]; onTaken: () => void }) {
   const [sources, setSources] = useState<HqSource[] | null>(null);
   const [srcError, setSrcError] = useState("");
+  const [board, setBoard] = useState<{ state: HqNoticeState[]; notices: HqNotice[] } | null>(null);
   const [filter, setFilter] = useState({ q: "", org: "", view: DOC_VIEWS[0] as string });
   const [docs, setDocs] = useState<HqDoc[]>([]);
   const [total, setTotal] = useState<number | null>(null);
@@ -148,7 +176,8 @@ export function PublicDocs({ password, cases, onTaken }: { password: string; cas
     return () => { on = false; };
   }, [filter, load]);
   useEffect(() => {
-    call<{ sources: HqSource[] }>({ action: "doc-sources", password }).then((r) => setSources(r.sources)).catch((e) => setSrcError(msg(e)));
+    call<{ sources: HqSource[]; noticeState: HqNoticeState[]; notices: HqNotice[] }>({ action: "doc-sources", password })
+      .then((r) => { setSources(r.sources); setBoard({ state: r.noticeState, notices: r.notices }); }).catch((e) => setSrcError(msg(e)));
   }, [password]);
 
   const orgs = [...new Set((sources ?? []).filter((s) => s.auto).map((s) => s.org))].sort((a, b) => a.localeCompare(b, "ko"));
@@ -177,6 +206,7 @@ export function PublicDocs({ password, cases, onTaken }: { password: string; cas
           </select>
         </div>
         <SourceStatus sources={sources} error={srcError} />
+        {board && <Notices {...board} />}
         {error && <p role="alert" className="text-sm font-medium text-destructive">{error}</p>}
         {total !== null && !error && <p className="text-sm font-medium">{total.toLocaleString()}건 중 {docs.length}건 표시{filter.q && filter.view === "관련 자료" && " (모아 둔 자료 전체에서 찾음)"}</p>}
         {!busy && !error && docs.length === 0 && (

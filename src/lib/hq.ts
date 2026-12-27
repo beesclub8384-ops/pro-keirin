@@ -13,6 +13,8 @@ export const OUTCOMES = ["지킴", "어김", "끝남"] as const;
 export const LEVELS = ["낮음", "반반", "높음"] as const;
 export const RESULTS = ["맞음", "틀림", "판정불가"] as const;
 export const TIERS = ["약", "중", "강", "안 함"] as const;
+/** 채택한 대응안을 해 본 결과 */
+export const OPTION_OUTCOMES = ["효과 있음", "효과 없음", "모름"] as const;
 export const WATCH_RESULTS = ["변화 없음", "변화 있음", "확인 못 함"] as const;
 export const CASE_STATUS = ["진행", "지켜보기", "종료"] as const;
 
@@ -49,7 +51,8 @@ export interface HqEvent {
   ask: string | null;
   /** '아직 모름'을 누른 뒤 다시 물을 날 */
   snooze_until: string | null;
-  created_at: string;
+  /** 원문과 맞춰 본 날 */
+  checked_on: string | null;
 }
 
 export interface HqForecast {
@@ -86,6 +89,13 @@ export interface HqOption {
   status: string;
   decided_note: string | null;
   decided_at: string | null;
+  basis_events?: number[];
+  /** 언제까지 정할지 */
+  decide_by?: string | null;
+  owner?: string | null;
+  done_on?: string | null;
+  outcome?: string | null;
+  outcome_note?: string | null;
 }
 
 export interface HqWatch {
@@ -424,4 +434,85 @@ export interface HqIntake {
   /** 사무국장이 해 줄 일 한 줄 */
   need: string | null;
   updated_at: string;
+}
+
+/** 주제 하나와 이어진 기록 번호 (hq_topics, hq_event_topics) */
+export interface HqTopic {
+  id: number;
+  key: string;
+  name: string;
+  case_id: number | null;
+  events: number[];
+}
+
+export interface HqTopicDoc {
+  id: number;
+  source: string;
+  title: string;
+  posted_on: string | null;
+  url: string;
+  /** 이 자료에서 나온 기록이 있나 */
+  linked: boolean;
+}
+
+export interface HqLink {
+  id: number;
+  kind: string;
+  why: string;
+}
+
+/** 기록 한 건에 이어진 것 */
+export interface HqRecordLinks {
+  links: HqLink[];
+  topics: string[];
+  sources: { title: string; url: string | null }[];
+  units: string[];
+}
+
+/** 사건이 없는 기록에 맞을 사건 추천. sure 는 뚜렷하다는 뜻이고 맞다는 뜻은 아니다 */
+export interface HqCaseSuggest {
+  event_id: number;
+  case_id: number;
+  topics: string;
+  score: number;
+  sure: boolean;
+}
+
+/** 사건 하나가 기록에서 결과까지 어디서 끊겼나 (DB 함수 hq_flow) */
+export interface HqFlow {
+  case_id: number;
+  title: string;
+  status: string;
+  n_events: number;
+  n_facts: number;
+  last_on: string | null;
+  n_patterns: number;
+  n_forecasts: number;
+  n_scored: number;
+  new_since_look: number;
+  n_options: number;
+  n_waiting: number;
+  n_picked: number;
+  n_letters: number;
+  n_outcomes: number;
+  next_on: string | null;
+  broken_at: string;
+}
+
+/** 부산·창원 공지 게시판의 지금 상태와 글 */
+export interface HqNoticeState {
+  org: string;
+  board: string;
+  last_ok_at: string | null;
+  latest_on: string | null;
+  error: string | null;
+  state: string;
+}
+export interface HqNotice {
+  id: number;
+  org: string;
+  board: string;
+  title: string;
+  posted_on: string | null;
+  url: string | null;
 }

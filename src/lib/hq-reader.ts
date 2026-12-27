@@ -135,20 +135,47 @@ async function rows(q: PromiseLike<{ data: unknown; error: { message: string } |
   return (data ?? []) as Record<string, unknown>[];
 }
 
-/** 이미 있는 기록. 많아지면 최근 것부터 싣는다 */
-async function context(sb: SupabaseClient, selfId: number) {
-  const [cases, events, forecasts, options, files] = await Promise.all([
+const EVENT_COLS = "id, case_id, org, kind, happened_on, due_on, label, verified, body, source_text, outcome";
+const RECENT = 150;
+const RELATED = 400;
+
+/** 새 자료의 글에 나온 주제와 이어진 기록. 글자가 없는 자료(사진, PDF)는 파일 이름과 메모로만 찾는다 */
+async function related(sb: SupabaseClient, text: string): Promise<Record<string, unknown>[]> {
+  const topics = await rows(sb.from("hq_topics").select("id, match_re, strip_re, weight").eq("active", true));
+  const hit = topics.filter((t) => {
+    try {
+      const s = t.strip_re ? text.replace(new RegExp(String(t.strip_re), "g"), "") : text;
+      return new RegExp(String(t.match_re)).test(s);
+    } catch { return false; } // DB 에서만 되는 식이면 건너뛴다. 최근 기록은 그대로 실린다
+  }).sort((a, b) => Number(b.weight) - Number(a.weight)).slice(0, 5);
+  if (!hit.length) return [];
+  const links = await rows(sb.from("hq_event_topics").select("event_id").in("topic_id", hit.map((t) => t.id)).is("voided_at", null)
+    .order("event_id", { ascending: false }).limit(1000));
+  const ids = [...new Set(links.map((l) => Number(l.event_id)))].slice(0, RELATED);
+  const out: Record<string, unknown>[] = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    out.push(...(await rows(sb.from("hq_events").select(EVENT_COLS).in("id", ids.slice(i, i + 100)).is("voided_at", null))));
+  }
+  return out;
+}
+
+/** 이미 있는 기록. 새 자료와 주제가 같은 것과 최근 것을 싣는다 */
+async function context(sb: SupabaseClient, selfId: number, text: string) {
+  const [cases, recent, forecasts, options, files, patterns, near] = await Promise.all([
     rows(sb.from("hq_cases").select("id, title, status, goal, summary").order("id")),
-    rows(sb.from("hq_events").select("id, case_id, org, kind, happened_on, due_on, label, verified, body, source_text, outcome").is("voided_at", null).order("id", { ascending: false }).limit(400)),
+    rows(sb.from("hq_events").select(EVENT_COLS).is("voided_at", null).order("id", { ascending: false }).limit(RECENT)),
     rows(sb.from("hq_forecasts").select("case_id, statement, judge_on, result").order("id", { ascending: false }).limit(100)),
     rows(sb.from("hq_options").select("case_id, tier, todo, status").order("id", { ascending: false }).limit(200)),
     rows(sb.from("hq_files").select("id, created_at, result, case_id, status").in("status", ["넣음", "초안"]).neq("id", selfId).order("id", { ascending: false }).limit(200)),
+    rows(sb.from("hq_patterns").select("org, kind, title, steps, typical_days, month_from, month_to, confidence").is("voided_at", null).order("id")),
+    related(sb, text),
   ]);
+  const events = [...new Map([...recent, ...near].map((e) => [e.id, e])).values()].sort((a, b) => Number(b.id) - Number(a.id));
   const past = files.map((f) => {
     const r = f.result as HqDraft | null;
     return { 자료번호: f.id, 사람확인: f.status === "넣음", 제목: r?.title, 날짜: r?.doc_date, 요약: r?.summary };
   });
-  return { caseIds: cases.map((c) => Number(c.id)), json: JSON.stringify({ 사건: cases, 기록: events, 예측: forecasts, 대응안: options, 예전자료: past }) };
+  return { caseIds: cases.map((c) => Number(c.id)), json: JSON.stringify({ 사건: cases, 기록: events, 예측: forecasts, 대응안: options, 상대가_일하는_순서: patterns, 예전자료: past }) };
 }
 
 async function ask(apiKey: string, content: Block[]): Promise<Record<string, unknown>> {
@@ -199,9 +226,12 @@ export async function readFile(sb: SupabaseClient, id: number): Promise<void> {
     const apiKey = process.env.ANTHROPIC_API_KEY;
     if (!apiKey) throw new DocError("AI 연결 열쇠(ANTHROPIC_API_KEY)가 서버에 없습니다");
     const today = todayKst();
-    const ctx = await context(sb, id);
+    const blocks: Block[] = [];
+    for (let i = 0; i < f.paths.length; i++) blocks.push(...(await fileBlocks(sb, f.paths[i], f.names[i])));
+    const words = [f.memo, ...f.names, ...blocks.map((x) => (x.type === "text" ? x.text : ""))].filter(Boolean).join("\n");
+    const ctx = await context(sb, id, words);
     const content: Block[] = [{ type: "text", text: `오늘은 ${today} 이다.\n\n<이미_있는_기록>\n${ctx.json}\n</이미_있는_기록>\n\n아래가 새로 들어온 자료다.` }];
-    for (let i = 0; i < f.paths.length; i++) content.push(...(await fileBlocks(sb, f.paths[i], f.names[i])));
+    content.push(...blocks);
     if (f.memo) content.push({ type: "text", text: `[사무국장이 적은 메모]\n${f.memo}` });
     if (f.correction) {
       content.push({ type: "text", text: `[앞서 만든 초안]\n${JSON.stringify(f.result)}\n\n[사무국장이 알려 준 고칠 점]\n${f.correction}` });

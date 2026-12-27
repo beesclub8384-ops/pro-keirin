@@ -1,9 +1,11 @@
+import { gzipSync } from "node:zlib";
 import { NextResponse } from "next/server";
+import { gate } from "@/lib/gate";
 import { createAdminClient, fetchAllRows } from "@/lib/supabase";
 import {
-  CASE_STATUS, DOC_ORG, DOC_PAGE, DOC_VIEWS, KINDS, LABELS, LEVELS, ORGS, OUTCOMES, RESULTS, TIERS, VERIFIED, WATCH_RESULTS,
+  CASE_STATUS, DOC_ORG, DOC_PAGE, DOC_VIEWS, KINDS, LABELS, LEVELS, ORGS, OUTCOMES, OPTION_OUTCOMES, RESULTS, TIERS, VERIFIED, WATCH_RESULTS,
   snoozeDate, todayKst,
-  type HqAudit, type HqCase, type HqDoc, type HqDuesCount, type HqDuesImport, type HqEvent, type HqForecast, type HqInbox, type HqIntake, type HqOption, type HqPattern, type HqPayout, type HqRule, type HqRun, type HqSource, type HqUnionData, type HqUnit, type HqUnitEvent, type HqWatch,
+  type HqAudit, type HqCase, type HqCaseSuggest, type HqFlow, type HqLink, type HqNotice, type HqNoticeState, type HqRecordLinks, type HqTopic, type HqTopicDoc, type HqDoc, type HqDuesCount, type HqDuesImport, type HqEvent, type HqForecast, type HqInbox, type HqIntake, type HqOption, type HqPattern, type HqPayout, type HqRule, type HqRun, type HqSource, type HqUnionData, type HqUnit, type HqUnitEvent, type HqWatch,
 } from "@/lib/hq";
 
 /**
@@ -59,18 +61,10 @@ export async function POST(req: Request) {
   if (!body || typeof body !== "object") {
     return NextResponse.json({ error: "요청 형식이 올바르지 않습니다" }, { status: 400 });
   }
-  const expected = process.env.RECORDS_PASSWORD;
-  if (!expected) {
-    return NextResponse.json(
-      { error: "서버에 비밀번호(RECORDS_PASSWORD)가 설정되지 않았습니다" },
-      { status: 500 },
-    );
-  }
-  if (typeof body.password !== "string" || body.password !== expected) {
-    return NextResponse.json({ error: "비밀번호가 틀렸습니다" }, { status: 401 });
-  }
+  const denied = await gate(req, body.password);
+  if (denied) return denied;
   try {
-    return NextResponse.json(await run(body));
+    return send(req, await run(body));
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     if (e instanceof BadInput) return NextResponse.json({ error: message }, { status: 400 });
@@ -78,6 +72,17 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: `저장하거나 불러오지 못했습니다: ${message}` }, { status: 500 });
   }
 }
+
+/** 기록이 늘어도 서버 응답 상한(4.5MB)에 닿지 않게 큰 응답은 눌러서 보낸다 */
+function send(req: Request, result: unknown): Response {
+  const json = JSON.stringify(result);
+  const headers = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
+  if (json.length < 100_000 || !/\bgzip\b/.test(req.headers.get("accept-encoding") ?? "")) return new Response(json, { headers });
+  return new Response(new Uint8Array(gzipSync(json)), { headers: { ...headers, "content-encoding": "gzip" } });
+}
+
+/** 화면이 쓰는 칸만 받는다 */
+const EVENT_COLS = "id, case_id, org, dept, kind, happened_on, due_on, due_confirmed, body, label, verified, source_text, source_url, record_id, file_id, outcome, outcome_note, voided_at, void_reason, ask, snooze_until, checked_on";
 
 async function run(b: Body): Promise<unknown> {
   const sb = createAdminClient();
@@ -97,6 +102,17 @@ async function run(b: Body): Promise<unknown> {
   const all = <T,>(table: string, cols = "*", key = "id") =>
     fetchAllRows<T>(sb.from(table).select(cols).order(key) as never, { orderedBy: key });
 
+  /** 「123, 456번」처럼 적은 근거 번호. 없는 번호나 취소한 기록이면 저장하지 않는다 */
+  const eventIds = async (v: unknown): Promise<number[]> => {
+    const ids = [...new Set((String(v ?? "").match(/\d+/g) ?? []).map(Number))].slice(0, 30);
+    if (!ids.length) return [];
+    const { data, error } = await sb.from("hq_events").select("id").in("id", ids).is("voided_at", null);
+    if (error) throw new Error(error.message);
+    const lost = ids.filter((i) => !data.some((d) => d.id === i));
+    if (lost.length) throw new BadInput(`근거 기록 ${lost.join(", ")}번을 찾지 못했습니다`);
+    return ids;
+  };
+
   switch (b.action) {
     case "auth":
       return { ok: true };
@@ -104,7 +120,7 @@ async function run(b: Body): Promise<unknown> {
     case "all": {
       const [cases, events, forecasts, options, watch, records, audit, inbox, run] = await Promise.all([
         all<HqCase>("hq_cases"),
-        all<HqEvent>("hq_events"),
+        all<HqEvent>("hq_events", EVENT_COLS),
         all<HqForecast>("hq_forecasts"),
         all<HqOption>("hq_options"),
         all<HqWatch>("hq_watch"),
@@ -131,6 +147,83 @@ async function run(b: Body): Promise<unknown> {
       return { ...(sig.data as object), acks };
     }
 
+    // 노조별 출주·제재 비교, 경주 구성, 매출. 몇 초 걸려 위의 것과 따로 부른다
+    case "brain": {
+      const { data, error } = await sb.rpc("hq_brain_signals", { p_today: todayKst() });
+      if (error) throw new Error(error.message);
+      if (!data) throw new Error("숫자 비교 결과가 비어 있습니다");
+      return data;
+    }
+
+    // 사건마다 기록 → 예측 → 대응안 → 결정 → 결과가 어디서 끊겼는지
+    case "flow": {
+      const { data, error } = await sb.rpc("hq_flow", { p_today: todayKst() });
+      if (error) throw new Error(error.message);
+      return { rows: data as HqFlow[] };
+    }
+
+    // 주제와 주제마다 이어진 기록 번호. 기록 본문은 화면이 이미 갖고 있다
+    case "topics": {
+      const [topics, links] = await Promise.all([
+        all<{ id: number; key: string; name: string; case_id: number | null; active: boolean }>("hq_topics", "id, key, name, case_id, active"),
+        all<{ topic_id: number; event_id: number; voided_at: string | null }>("hq_event_topics", "id, topic_id, event_id, voided_at"),
+      ]);
+      const ids = new Map<number, number[]>();
+      for (const l of links) if (!l.voided_at) ids.set(l.topic_id, [...(ids.get(l.topic_id) ?? []), l.event_id]);
+      const list: HqTopic[] = topics.filter((t) => t.active).map((t) => ({ id: t.id, key: t.key, name: t.name, case_id: t.case_id, events: ids.get(t.id) ?? [] }));
+      return { topics: list };
+    }
+
+    case "topic-docs": {
+      const { data, error } = await sb.rpc("hq_topic_docs", { p_key: text(b, "key", "주제", 60), p_limit: 30 });
+      if (error) throw new Error(error.message);
+      return { docs: data as HqTopicDoc[] };
+    }
+
+    // 기록 한 건에 이어진 것: 다른 기록, 주제, 출처 파일과 공공자료, 부서
+    case "record-links": {
+      const id = idOf(b);
+      const [out, back, topics, sources, units] = await Promise.all([
+        sb.from("hq_event_graph").select("id:to_id, kind, why").eq("from_id", id).limit(200),
+        sb.from("hq_event_graph").select("id:from_id, kind, why").eq("to_id", id).limit(200),
+        sb.from("hq_event_topics").select("topic:hq_topics(name)").eq("event_id", id).is("voided_at", null),
+        sb.from("hq_event_sources").select("basis, drive_file_id, doc:hq_docs(title, url)").eq("event_id", id).is("voided_at", null).limit(50),
+        sb.from("hq_event_units").select("basis, unit:hq_units(name)").eq("event_id", id).is("voided_at", null),
+      ]);
+      for (const r of [out, back, topics, sources, units]) if (r.error) throw new Error(r.error.message);
+      type Src = { basis: string; drive_file_id: string | null; doc: { title: string; url: string } | null };
+      const src = (sources.data ?? []) as unknown as Src[];
+      const fileIds = src.map((s) => s.drive_file_id).filter((x): x is string => !!x);
+      const titles = new Map<string, string>();
+      if (fileIds.length) {
+        const { data, error } = await sb.from("hq_drive_files").select("file_id, title").in("file_id", fileIds);
+        if (error) throw new Error(error.message);
+        for (const f of data) titles.set(f.file_id, f.title);
+      }
+      const links = new Map<number, HqLink>();
+      for (const l of [...(out.data ?? []), ...(back.data ?? [])] as unknown as HqLink[]) {
+        if (!links.has(l.id) || l.kind !== "같은 자료") links.set(l.id, l);
+      }
+      const data: HqRecordLinks = {
+        links: [...links.values()],
+        topics: ((topics.data ?? []) as unknown as { topic: { name: string } }[]).map((t) => t.topic.name),
+        sources: src.map((s) => ({
+          title: s.doc?.title ?? titles.get(s.drive_file_id ?? "") ?? "이름을 모르는 파일",
+          // 드라이브에 있는 파일만 주소로 열린다. PC·카톡에서 읽은 것은 이름만 안다
+          url: s.doc?.url ?? (s.drive_file_id && /^[A-Za-z0-9_-]{25,}$/.test(s.drive_file_id) ? `https://drive.google.com/open?id=${s.drive_file_id}` : null),
+        })),
+        units: ((units.data ?? []) as unknown as { basis: string; unit: { name: string } }[]).filter((u) => u.basis !== "기본값").map((u) => u.unit.name),
+      };
+      return data;
+    }
+
+    // 사건이 비어 있는 기록에 맞을 사건 추천. 넣는 것은 사람이 정한다
+    case "case-suggest":
+      return { rows: await all<HqCaseSuggest>("hq_case_suggest", "*", "event_id") };
+
+    case "event-case":
+      return update("hq_events", idOf(b), { case_id: idOf(b, "case_id") });
+
     case "signal-ack": {
       const key = text(b, "key", "항목", 200);
       const { error } = await sb.from("hq_signal_acks").upsert({ key, note: optText(b, "note", 500), acked_at: new Date().toISOString() });
@@ -156,14 +249,21 @@ async function run(b: Body): Promise<unknown> {
     case "inbox-take": {
       const id = idOf(b);
       const case_id = idOf(b, "case_id");
-      const { data: it, error } = await sb.from("hq_inbox").select("*").eq("id", id).eq("status", "새것").maybeSingle();
+      // 먼저 '넣음'으로 바꿔 두 번 눌러도 한 번만 들어가게 한다. 뒤에서 실패하면 되돌린다
+      const { data: it, error } = await sb.from("hq_inbox").update({ status: "넣음", handled_at: new Date().toISOString() })
+        .eq("id", id).eq("status", "새것").select("*").maybeSingle();
       if (error) throw new Error(error.message);
       if (!it) throw new BadInput("이미 처리한 소식입니다. 새로고침해주세요");
-      await insert("hq_events", {
-        case_id, org: it.org, kind: "행동", happened_on: it.published_on, body: `${it.title}. ${it.body}`,
-        label: "상대 주장", verified: "미확인", source_text: it.source_name, source_url: it.source_url,
-      });
-      return update("hq_inbox", id, { status: "넣음", handled_at: new Date().toISOString() });
+      try {
+        await insert("hq_events", {
+          case_id, org: it.org, kind: "행동", happened_on: it.published_on, body: `${it.title}. ${it.body}`,
+          label: "상대 주장", verified: "미확인", source_text: it.source_name, source_url: it.source_url,
+        });
+      } catch (e) {
+        await sb.from("hq_inbox").update({ status: "새것", handled_at: null }).eq("id", id);
+        throw e;
+      }
+      return { ok: true };
     }
 
     case "inbox-drop":
@@ -236,7 +336,9 @@ async function run(b: Body): Promise<unknown> {
       const judge_on = optDate(b, "judge_on", "채점일");
       if (!judge_on) throw new BadInput("채점일을 적어주세요");
       if (judge_on <= todayKst()) throw new BadInput("채점일은 오늘보다 뒤여야 합니다");
+      const basis = await eventIds(b.basis_events);
       return insert("hq_forecasts", {
+        basis_events: basis,
         case_id: idOf(b, "case_id"),
         statement: text(b, "statement", "예측 문장"),
         level: pick(b, "level", LEVELS, "가능성"),
@@ -256,6 +358,7 @@ async function run(b: Body): Promise<unknown> {
 
     case "add-option":
       return insert("hq_options", {
+        basis_events: await eventIds(b.basis_events),
         case_id: idOf(b, "case_id"),
         tier: pick(b, "tier", TIERS, "강도"),
         todo: text(b, "todo", "할 일"),
@@ -264,6 +367,22 @@ async function run(b: Body): Promise<unknown> {
         reaction: optText(b, "reaction"),
         stop_when: text(b, "stop_when", "멈출 때"),
       });
+
+    // 언제까지 정할지, 누가 할지
+    case "option-plan":
+      return update("hq_options", idOf(b), { decide_by: optDate(b, "decide_by", "정할 날"), owner: optText(b, "owner", 100) });
+
+    // 채택한 안을 해 본 결과
+    case "option-result": {
+      const { data, error } = await sb.from("hq_options").update({
+        done_on: optDate(b, "done_on", "한 날") ?? todayKst(),
+        outcome: pick(b, "outcome", OPTION_OUTCOMES, "결과"),
+        outcome_note: optText(b, "note", 1000),
+      }).eq("id", idOf(b)).eq("status", "채택").select("id");
+      if (error) throw new Error(error.message);
+      if (!data.length) throw new BadInput("채택한 대응안에만 결과를 적을 수 있습니다");
+      return { ok: true };
+    }
 
     case "decide-option": {
       const id = idOf(b);
@@ -382,8 +501,16 @@ async function run(b: Body): Promise<unknown> {
       return { rows, events: events.count };
     }
 
-    case "doc-sources":
-      return { sources: await all<HqSource>("hq_source_state", "*", "key") };
+    case "doc-sources": {
+      const [sources, state, list] = await Promise.all([
+        all<HqSource>("hq_source_state", "*", "key"),
+        sb.from("hq_notice_state").select("*").order("org").order("board"),
+        sb.from("hq_notices").select("id, org, board, title, posted_on, url").order("posted_on", { ascending: false }).order("id", { ascending: false }).limit(40),
+      ]);
+      if (state.error) throw new Error(state.error.message);
+      if (list.error) throw new Error(list.error.message);
+      return { sources, noticeState: state.data as HqNoticeState[], notices: list.data as HqNotice[] };
+    }
 
     // 공공자료 찾기. 양이 많아 "all" 에 넣지 않고 30건씩 따로 부른다. 총수는 DB 가 센 값이다
     case "docs": {

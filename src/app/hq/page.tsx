@@ -1,18 +1,20 @@
 "use client";
 
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { ExternalLink, FileUp, LockKeyhole, Plus, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
-  CASE_STATUS, KINDS, LABELS, LEVELS, ORGS, RESULTS, TARGET_ORGS, TIERS, VERIFIED, WATCH_RESULTS,
+  CASE_STATUS, KINDS, LABELS, LEVELS, OPTION_OUTCOMES, ORGS, RESULTS, TARGET_ORGS, TIERS, VERIFIED, WATCH_RESULTS,
   daysBetween, needsAnswer, todayKst,
   type HqData, type HqEvent, type HqForecast, type HqOption, type HqSignal, type HqSignalData, type HqWatch,
 } from "@/lib/hq";
+import { Connect, Linked } from "./connect";
 import { FileBox, OpenOriginal, useFiles } from "./file-box";
 import { Intake } from "./intake";
+import { CaseChain, FindAll, Now, RecordLinks, RecordSheet } from "./now";
 import { OrgUnits } from "./org-units";
 import { Patterns } from "./patterns";
 import { Rules } from "./rules";
@@ -27,6 +29,8 @@ import { PublicDocs } from "./public-docs";
 
 /** 기록의 원본(자료함)을 열 때 쓴다. 화면 상태로만 들고 있는 비밀번호다 */
 const Pw = createContext("");
+/** 기록 번호를 누르면 그 기록을 연다 */
+const OpenRecord = createContext<(id: number) => void>(() => {});
 
 type Act = (action: string, data: Record<string, unknown>) => Promise<boolean>;
 
@@ -293,6 +297,7 @@ function AskPanel({ asks, today, act, goCase }: {
 
 function ForecastItem({ f, data, today, act }: { f: HqForecast; data: HqData; today: string; act: Act }) {
   const due = !f.result && f.judge_on <= today;
+  const openRecord = useContext(OpenRecord);
   return (
     <li className="space-y-1.5 border-b py-4 last:border-b-0">
       <p className="text-base font-semibold break-keep">{f.statement}</p>
@@ -306,6 +311,8 @@ function ForecastItem({ f, data, today, act }: { f: HqForecast; data: HqData; to
           채점일 {fmtDate(f.judge_on)}{!f.result && ` (${dday(f.judge_on, today)})`}
         </span>
       </div>
+      <details open={due}>
+      <summary className="min-h-10 cursor-pointer py-2 text-sm underline">이유와 근거 보기</summary>
       <dl className="grid gap-x-3 gap-y-1 text-sm break-keep sm:grid-cols-[7rem_1fr]">
         <dt className="text-muted-foreground">이유</dt><dd>{f.reason}</dd>
         <dt className="text-muted-foreground">다른 가능성</dt><dd>{f.alternative}</dd>
@@ -318,9 +325,10 @@ function ForecastItem({ f, data, today, act }: { f: HqForecast; data: HqData; to
           </>
         )}
         {(f.basis_events?.length ?? 0) > 0 && (
-          <><dt className="text-muted-foreground">근거 기록</dt><dd>{f.basis_events!.map((id) => `${id}번`).join(", ")}</dd></>
+          <><dt className="text-muted-foreground">근거 기록</dt><dd><RecordLinks ids={f.basis_events!} open={openRecord} /></dd></>
         )}
       </dl>
+      </details>
       <p className="text-xs text-muted-foreground">
         {data.cases.find((c) => c.id === f.case_id)?.title}, {fmtDate(todayKst(new Date(f.created_at)))} 작성. 원문은 고칠 수 없습니다
       </p>
@@ -339,6 +347,7 @@ function ForecastItem({ f, data, today, act }: { f: HqForecast; data: HqData; to
 }
 
 function OptionTable({ caseId, data, act }: { caseId: number; data: HqData; act: Act }) {
+  const openRecord = useContext(OpenRecord);
   const rows = data.options
     .filter((o) => o.case_id === caseId)
     .sort((a, b) => TIERS.indexOf(a.tier as never) - TIERS.indexOf(b.tier as never) || a.id - b.id);
@@ -363,8 +372,12 @@ function OptionTable({ caseId, data, act }: { caseId: number; data: HqData; act:
               {line("드는 것", o.cost)}
               {line("예상 반응", o.reaction)}
               {line("멈출 때", o.stop_when)}
+              {line("언제까지", o.decide_by ? fmtDate(o.decide_by) : null)}
+              {line("누가", o.owner ?? null)}
               {line("결정 메모", o.decided_note)}
+              {line("결과", o.outcome ? `${o.outcome}${o.done_on ? ` (${fmtDate(o.done_on)})` : ""}${o.outcome_note ? `. ${o.outcome_note}` : ""}` : null)}
             </dl>
+            {(o.basis_events?.length ?? 0) > 0 && <div className="space-y-1"><p className="text-sm text-muted-foreground">근거 기록</p><RecordLinks ids={o.basis_events!} open={openRecord} /></div>}
             <div className="flex flex-wrap gap-1.5">
               {o.status === "검토" ? (
                 <>
@@ -377,6 +390,19 @@ function OptionTable({ caseId, data, act }: { caseId: number; data: HqData; act:
                 </>
               ) : (
                 <Button size="sm" variant="ghost" onClick={() => act("decide-option", { id: o.id, status: "검토" })}>다시 검토</Button>
+              )}
+              {o.status !== "접음" && (
+                <AddForm button="날짜와 맡은 사람" onSubmit={(v) => act("option-plan", { id: o.id, ...v })} fields={[
+                  { key: "decide_by", label: o.status === "채택" ? "언제까지 할지" : "언제까지 정할지", type: "date", initial: o.decide_by ?? "" },
+                  { key: "owner", label: "누가", initial: o.owner ?? "", hint: "예: 사무국장, 위원장" },
+                ]} />
+              )}
+              {o.status === "채택" && (
+                <AddForm button="해 본 결과" onSubmit={(v) => act("option-result", { id: o.id, ...v })} fields={[
+                  { key: "outcome", label: "결과", type: "select", options: OPTION_OUTCOMES, initial: o.outcome ?? "모름" },
+                  { key: "done_on", label: "한 날(비우면 오늘)", type: "date", initial: o.done_on ?? "" },
+                  { key: "note", label: "무엇을 보고 알았나", type: "area", initial: o.outcome_note ?? "" },
+                ]} />
               )}
             </div>
           </div>
@@ -391,6 +417,7 @@ function OptionTable({ caseId, data, act }: { caseId: number; data: HqData; act:
           { key: "cost", label: "드는 것과 위험", type: "area" },
           { key: "reaction", label: "예상 반응(추정)", type: "area" },
           { key: "stop_when", label: "멈출 때", type: "area", hint: "시작하기 전에 정해 둡니다" },
+          { key: "basis_events", label: "근거 기록 번호(있으면)", hint: "예: 123, 456" },
         ]}
         onSubmit={(v) => act("add-option", { case_id: caseId, ...v })}
       />
@@ -431,7 +458,7 @@ function InboxPanel({ data, cases, today, act }: {
   const ranOn = run && todayKst(new Date(run.ran_at));
   const late = !ranOn || daysBetween(ranOn, today) >= 2;
   return (
-    <Section title={`새 소식 (${data.inbox.length}건)`}>
+    <Section id="hq-inbox" title={`새 소식 (${data.inbox.length}건)`}>
       <p className={`pb-1 text-sm break-keep ${late || run?.result === "실패" ? "font-medium text-destructive" : "text-muted-foreground"}`}>
         {run ? `마지막 확인 ${fmtDate(ranOn!)}, ${run.result}${run.note ? `. ${run.note}` : ""}` : "아직 한 번도 확인하지 않았습니다"}
       </p>
@@ -533,9 +560,9 @@ function SignalPanel({ sig, error, cases, act }: {
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({ title, id, children }: { title: string; id?: string; children: React.ReactNode }) {
   return (
-    <Card>
+    <Card id={id} className="scroll-mt-28">
       <CardHeader><CardTitle className="text-lg">{title}</CardTitle></CardHeader>
       <CardContent>{children}</CardContent>
     </Card>
@@ -547,23 +574,52 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 const byDue = (a: { due_on: string | null }, b: { due_on: string | null }) => (a.due_on ?? "").localeCompare(b.due_on ?? "");
 const byNewest = (a: HqEvent, b: HqEvent) => (b.happened_on ?? "").localeCompare(a.happened_on ?? "") || b.id - a.id;
 
+const TABS = ["today", "files", "docs", "case", "connect", "org", "forecast", "option", "union"];
+/** 주소 끝의 #탭-기록번호. 새로 고쳐도 같은 자리로 온다 */
+function readPlace(): { tab: string; record: number | null } {
+  const [tab, id] = (typeof window === "undefined" ? "" : window.location.hash.slice(1)).split("-");
+  return { tab: TABS.includes(tab) ? tab : "today", record: Number(id) > 0 ? Number(id) : null };
+}
+
 export default function HqPage() {
   const [passwordInput, setPasswordInput] = useState("");
   const [password, setPassword] = useState<string | null>(null);
   const [data, setData] = useState<HqData | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState("today");
+  const [place, setPlace] = useState(readPlace);
+  const { tab, record } = place;
   const [caseId, setCaseId] = useState<number | null>(null);
   const [sig, setSig] = useState<HqSignalData | null>(null);
   const [sigError, setSigError] = useState("");
   const box = useFiles(password);
+  const [shown, setShown] = useState(20);
+
+  // 전화의 뒤로 가기로 앞에서 본 자리로 돌아간다. 비밀번호는 주소에 남기지 않는다
+  useEffect(() => {
+    const back = () => setPlace(readPlace());
+    window.addEventListener("popstate", back);
+    return () => window.removeEventListener("popstate", back);
+  }, []);
+  const go = (next: { tab: string; record: number | null }) => {
+    if (next.tab === tab && next.record === record) return;
+    window.history.pushState(null, "", `#${next.tab}${next.record ? `-${next.record}` : ""}`);
+    setPlace(next);
+  };
+  const openRecord = (id: number) => go({ tab, record: id });
+  const closeRecord = () => go({ tab, record: null });
 
   /** 자동 점검은 몇 초 걸려서 화면을 막지 않고 따로 불러온다 */
   function loadSignals(pw: string) {
     setSigError("");
     postApi<HqSignalData>({ action: "signals", password: pw })
-      .then(setSig)
+      .then((s) => {
+        setSig(s);
+        // 노조별 비교는 더 오래 걸려 뒤에 이어 붙인다. 이것만 실패하면 앞의 결과는 그대로 둔다
+        return postApi<Omit<HqSignalData, "acks">>({ action: "brain", password: pw })
+          .then((b) => setSig({ ...s, signals: [...s.signals, ...b.signals], metrics: [...s.metrics, ...b.metrics], fresh: [...s.fresh, ...b.fresh] }))
+          .catch((e) => setSig({ ...s, metrics: [...s.metrics, { name: "노조별 비교", value: "계산하지 못함", note: e instanceof Error ? e.message : String(e) }] }));
+      })
       .catch((e) => setSigError(e instanceof Error ? e.message : String(e)));
   }
 
@@ -643,12 +699,19 @@ export default function HqPage() {
   const caseOptions = data.cases.map((c) => ({ value: String(c.id), label: c.title }));
   const scored = data.forecasts.filter((f) => f.result === "맞음" || f.result === "틀림");
   const drafts = box.files?.open.length ?? 0;
-  const goCase = (id: number) => { setCaseId(id); setTab("case"); };
+  const goTab = (t: string) => { go({ tab: t, record: null }); window.scrollTo({ top: 0 }); };
+  const goCase = (id: number) => { setCaseId(id); setShown(20); goTab("case"); };
+  const jump = (id: string) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    for (const d of [el.closest("details"), el.querySelector("details")]) if (d) d.open = true;
+    el.scrollIntoView({ behavior: "smooth" });
+  };
 
   const casePicker = (
     <label className="block space-y-1 text-sm">
       <span className="font-medium">사건</span>
-      <select className={inputCls} value={selected?.id ?? ""} onChange={(e) => setCaseId(Number(e.target.value))}>
+      <select className={inputCls} value={selected?.id ?? ""} onChange={(e) => { setCaseId(Number(e.target.value)); setShown(20); }}>
         {data.cases.map((c) => <option key={c.id} value={c.id}>{c.title} ({c.status})</option>)}
       </select>
     </label>
@@ -656,10 +719,11 @@ export default function HqPage() {
 
   return (
     <Pw.Provider value={password}>
-    <main className="mx-auto w-full max-w-5xl space-y-4 p-4 pb-16">
+    <OpenRecord.Provider value={openRecord}>
+    <main className="mx-auto w-full max-w-5xl space-y-4 p-4 pb-16 [&_button.gap-2.whitespace-nowrap]:min-h-10 [&_button.gap-2.whitespace-nowrap:not([role=tab])]:text-sm">
       <div className="flex items-center gap-2">
         <h1 className="flex-1 text-xl font-bold">상황실</h1>
-        <Button size="sm" onClick={() => setTab("files")}><FileUp className="size-4" /> 자료 넣기</Button>
+        <Button size="sm" onClick={() => goTab("files")}><FileUp className="size-4" /> 자료 넣기</Button>
         <Button variant="outline" size="sm" onClick={() => { void load(password); loadSignals(password); void box.reload(); }} disabled={busy} aria-label="새로고침">
           <RefreshCw className={`size-4 ${busy ? "animate-spin" : ""}`} />
         </Button>
@@ -668,13 +732,20 @@ export default function HqPage() {
         <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm font-medium text-destructive">{error}</p>
       )}
 
-      <Tabs value={tab} onValueChange={setTab}>
-        <div className="overflow-x-auto">
-          <TabsList>
+      <FindAll data={data} open={openRecord} goCase={goCase} />
+      <RecordSheet id={record} data={data} close={closeRecord} goCase={goCase}
+        linked={(id) => <Linked key={id} id={id} data={data} password={password} open={openRecord} />}>
+        {(e) => <EventItem key={e.id} e={e} data={data} today={today} act={act} showCase />}
+      </RecordSheet>
+
+      <Tabs value={tab} onValueChange={goTab}>
+        <div className="sticky top-0 z-10 bg-background py-1">
+          <TabsList className="grid h-auto! w-full grid-cols-5 sm:grid-cols-9 [&>button]:min-h-11 [&>button]:px-1 [&>button]:text-[15px]">
             <TabsTrigger value="today">상황판{asks.length > 0 && ` ${asks.length}`}</TabsTrigger>
             <TabsTrigger value="files">자료함{drafts > 0 && ` ${drafts}`}</TabsTrigger>
             <TabsTrigger value="docs">공공자료</TabsTrigger>
             <TabsTrigger value="case">사건철</TabsTrigger>
+            <TabsTrigger value="connect">연결</TabsTrigger>
             <TabsTrigger value="org">기관</TabsTrigger>
             <TabsTrigger value="forecast">예측</TabsTrigger>
             <TabsTrigger value="option">대응</TabsTrigger>
@@ -692,21 +763,21 @@ export default function HqPage() {
         </TabsContent>
 
         <TabsContent value="today" className="space-y-4">
-          <Intake password={password} stamp={data} />
+          <Now data={data} today={today} password={password} drafts={drafts} open={openRecord} goCase={goCase} goTab={goTab} jump={jump} />
+          <div id="hq-more" className="scroll-mt-28" />
           <AskPanel asks={asks} today={today} act={act} goCase={goCase} />
-          {drafts > 0 && (
-            <button className="w-full rounded-md border border-primary p-3 text-left text-base font-medium" onClick={() => setTab("files")}>
-              자료함에 살펴볼 자료가 {drafts}건 있습니다
-            </button>
-          )}
-          <Section title="다가오는 날짜">
+          <details className="scroll-mt-28 rounded-xl border px-4 py-3">
+            <summary className="cursor-pointer text-base font-semibold">자세히 보기 (날짜, 소식, 자동 점검, 자료 모으기)</summary>
+            <div className="mt-3 space-y-4">
+          <div id="hq-intake" className="scroll-mt-28"><Intake password={password} stamp={data} /></div>
+          <Section id="hq-dates" title="다가오는 날짜">
             {openDues.length === 0 ? <Empty>남은 약속과 기한이 없습니다.</Empty> : (
               <ul>
                 {openDues.map((e) => {
                   const near = daysBetween(today, e.due_on!) <= 7;
                   return (
                     <li key={e.id} className="border-b py-3 last:border-b-0">
-                      <button className="w-full text-left" onClick={() => e.case_id && goCase(e.case_id)}>
+                      <button className="w-full text-left" onClick={() => openRecord(e.id)}>
                         <span className={`block text-sm ${near ? "font-semibold text-destructive" : "text-muted-foreground"}`}>
                           {fmtDate(e.due_on)}, {dday(e.due_on!, today)}, {e.org} {e.kind}{!e.due_confirmed && ", 날짜 미확인"}
                         </span>
@@ -744,6 +815,8 @@ export default function HqPage() {
             )}
           </Section>
           <Rules password={password} />
+            </div>
+          </details>
         </TabsContent>
 
         <TabsContent value="case" className="space-y-4">
@@ -752,7 +825,8 @@ export default function HqPage() {
             <Section title={selected.title}>
               <div className="space-y-3">
                 {selected.goal && <p className="text-base break-keep"><b>목표</b> {selected.goal}</p>}
-                {selected.summary && <p className="text-sm text-muted-foreground break-keep">{selected.summary}</p>}
+                <CaseChain caseId={selected.id} data={data} today={today} open={openRecord} goTab={goTab} />
+                {selected.summary && <p className="text-base break-keep">{selected.summary}</p>}
                 <div className="flex flex-wrap gap-1.5">
                   {CASE_STATUS.map((s) => (
                     <Button key={s} size="sm" variant={selected.status === s ? "default" : "outline"}
@@ -761,9 +835,12 @@ export default function HqPage() {
                 </div>
                 <AddForm key={selected.id} button="기록 추가" fields={eventFields(data)} onSubmit={(v) => act("add-event", { case_id: selected.id, ...v })} />
                 <ul>
-                  {data.events.filter((e) => e.case_id === selected.id).sort(byNewest)
+                  {data.events.filter((e) => e.case_id === selected.id).sort(byNewest).slice(0, shown)
                     .map((e) => <EventItem key={e.id} e={e} data={data} today={today} act={act} />)}
                 </ul>
+                {data.events.filter((e) => e.case_id === selected.id).length > shown && (
+                  <Button variant="outline" className="h-11 w-full text-base" onClick={() => setShown(shown + 20)}>기록 더 보기</Button>
+                )}
               </div>
             </Section>
           )}
@@ -779,13 +856,17 @@ export default function HqPage() {
           />
         </TabsContent>
 
+        <TabsContent value="connect">
+          <Connect data={data} password={password} open={openRecord} goCase={goCase} act={act} />
+        </TabsContent>
+
         <TabsContent value="union">
           <Union password={password} />
         </TabsContent>
 
         <TabsContent value="org" className="space-y-4">
-          <OrgUnits password={password} cases={data.cases} goCase={goCase} />
-          <Patterns password={password} />
+          <details><summary className="min-h-11 cursor-pointer rounded-xl border px-4 py-3 text-base font-semibold">상대가 일하는 순서와 해마다 오는 일</summary><Patterns password={password} open={openRecord} /></details>
+          <details><summary className="min-h-11 cursor-pointer rounded-xl border px-4 py-3 text-base font-semibold">부서별로 보기</summary><OrgUnits password={password} cases={data.cases} goCase={goCase} /></details>
           {TARGET_ORGS.map((org) => {
             const list = live.filter((e) => e.org === org).sort(byNewest);
             const promises = list.filter((e) => e.kind === "약속");
@@ -818,6 +899,7 @@ export default function HqPage() {
                   { key: "alternative", label: "다른 가능성", type: "area", hint: "나쁜 뜻이 없는 설명도 하나 적습니다" },
                   { key: "wrong_if", label: "무엇이 보이면 틀린 것인가", type: "area" },
                   { key: "judge_on", label: "채점일", type: "date" },
+                  { key: "basis_events", label: "근거 기록 번호(있으면)", hint: "예: 123, 456" },
                 ]}
                 onSubmit={(v) => act("add-forecast", v)}
               />
@@ -841,6 +923,7 @@ export default function HqPage() {
         </TabsContent>
       </Tabs>
     </main>
+    </OpenRecord.Provider>
     </Pw.Provider>
   );
 }
