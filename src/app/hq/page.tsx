@@ -15,6 +15,7 @@ import { Connect, Linked } from "./connect";
 import { FileBox, OpenOriginal, useFiles } from "./file-box";
 import { Health } from "./health";
 import { Intake } from "./intake";
+import { Letters } from "./letters";
 import { CaseChain, FindAll, Now, RecordLinks, RecordSheet } from "./now";
 import { OrgUnits } from "./org-units";
 import { Patterns } from "./patterns";
@@ -577,7 +578,7 @@ function Section({ title, id, children }: { title: string; id?: string; children
 const byDue = (a: { due_on: string | null }, b: { due_on: string | null }) => (a.due_on ?? "").localeCompare(b.due_on ?? "");
 const byNewest = (a: HqEvent, b: HqEvent) => (b.happened_on ?? "").localeCompare(a.happened_on ?? "") || b.id - a.id;
 
-const TABS = ["today", "files", "docs", "case", "connect", "org", "forecast", "option", "union"];
+const TABS = ["today", "files", "docs", "case", "connect", "org", "forecast", "option", "letter", "union"];
 /** 주소 끝의 #탭-기록번호. 새로 고쳐도 같은 자리로 온다 */
 function readPlace(): { tab: string; record: number | null } {
   const [tab, id] = (typeof window === "undefined" ? "" : window.location.hash.slice(1)).split("-");
@@ -748,7 +749,7 @@ export default function HqPage() {
 
       <Tabs value={tab} onValueChange={goTab}>
         <div className="sticky top-0 z-10 bg-background py-1">
-          <TabsList className="grid h-auto! w-full grid-cols-5 sm:grid-cols-9 [&>button]:min-h-11 [&>button]:px-1 [&>button]:text-[15px]">
+          <TabsList className="grid h-auto! w-full grid-cols-5 sm:grid-cols-10 [&>button]:min-h-11 [&>button]:px-1 [&>button]:text-[15px]">
             <TabsTrigger value="today">상황판{asks.length > 0 && ` ${asks.length}`}</TabsTrigger>
             <TabsTrigger value="files">자료함{drafts > 0 && ` ${drafts}`}</TabsTrigger>
             <TabsTrigger value="docs">공공자료</TabsTrigger>
@@ -757,6 +758,7 @@ export default function HqPage() {
             <TabsTrigger value="org">기관</TabsTrigger>
             <TabsTrigger value="forecast">예측</TabsTrigger>
             <TabsTrigger value="option">대응</TabsTrigger>
+            <TabsTrigger value="letter">공문</TabsTrigger>
             <TabsTrigger value="union">조합</TabsTrigger>
           </TabsList>
         </div>
@@ -867,6 +869,10 @@ export default function HqPage() {
 
         <TabsContent value="connect">
           <Connect data={data} password={password} open={openRecord} goCase={goCase} act={act} />
+        </TabsContent>
+
+        <TabsContent value="letter">
+          <Letters password={password} />
         </TabsContent>
 
         <TabsContent value="union">
