@@ -22,7 +22,8 @@ defaults:
 jobs:
   backup:
     runs-on: [self-hosted, Windows]
-    timeout-minutes: 15
+    # 패키지 목록이 바뀐 날은 전체 재설치에 15분 넘게 걸린다 (2026-12-28 취소됨)
+    timeout-minutes: 40
 
     steps:
       - name: Checkout repository
