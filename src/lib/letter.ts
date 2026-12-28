@@ -20,15 +20,34 @@ export interface HqLetter extends LetterDraft {
   attachments: string[];
   allowed_names: string[];
   status: "초안" | "승인" | "취소";
+  kind: LetterKind;
+  to_email: string;
+  files: LetterFile[];
+  content_hash: string;
+  send_started_at: string | null;
+  sent_at: string | null;
 }
+
+/** 붙일 파일. path 는 비공개 버킷(hq-files) 안의 자리 */
+export interface LetterFile { path: string; name: string }
+
+/** 받는 사람 목록의 한 줄. 주소는 DB 표 hq_letter_assets 의 contacts 에만 있다 */
+export interface LetterContact { to: string; name: string; email: string; note: string }
+
+/** 일상: 자동 검사와 사무국장 승인으로 보낸다. 다툼: 근거 기록과 AI 검사까지 모두 거쳐야 한다 (DB 트리거가 막는다) */
+export const LETTER_KINDS = ["일상", "다툼"] as const;
+export type LetterKind = (typeof LETTER_KINDS)[number];
+
+/** 일상 공문에 있으면 안 되는 말. 있으면 다투는 공문으로 바꾸게 한다 */
+export const DISPUTE_WORDS = /항의|위반|부당|불법|위법|판정|제재|규칙 제?\d+조|시정|손해배상|소송|고발/;
 
 export interface LetterCheck { rule: string; ok: boolean; detail: string | null }
 
 export const LETTER_CHANNELS = ["이메일", "직접 전달", "문서24"] as const;
 
-/** 받는 곳. 이름은 2026-12-28 에 각 기관 조직도와 공고로 확인했다. unit_id 는 hq_units 번호 */
+/** 받는 곳. 이름은 2026-12-28 에 각 기관 조직도와 담당자 메일 서명으로 확인했다. unit_id 는 hq_units 번호 */
 export const LETTER_TO = [
-  { key: "광명", unit_id: 18, recipient: "서울올림픽기념국민체육진흥공단 이사장", via: "경륜경정총괄본부 경륜경주실", call: "귀 공단" },
+  { key: "광명", unit_id: 18, recipient: "서울올림픽기념국민체육진흥공단 이사장", via: "경륜경정총괄본부 경륜경정사업본부 경륜경주실", call: "귀 공단" },
   { key: "창원", unit_id: 14, recipient: "창원레포츠파크 이사장", via: "경주사업실 경주운영팀", call: "귀 기관" },
   { key: "부산", unit_id: 17, recipient: "부산시설공단 이사장", via: "스포원본부 경주사업처 경주운영팀", call: "귀 공단" },
 ] as const;
