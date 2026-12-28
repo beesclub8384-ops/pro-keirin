@@ -14,7 +14,8 @@
  * 조용히 실패하지 않게 하는 확인 (하나라도 어긋나면 종료 코드 1 → GitHub 실패 알림):
  *   1. 사본 날짜가 3일보다 오래됐으면 실패 (DB 안 사본 만들기가 멈춘 것)
  *   2. 사본의 기록 수가 지금 DB 의 기록 수보다 5% 넘게 적으면 실패
- *   3. 쓴 파일을 다시 읽어 풀어서 표 수와 기록 수가 같은지 확인
+ *   3. 표를 하나씩 받는 동안 DB 안 사본이 다시 만들어졌으면 실패 (서로 다른 때의 표가 섞이지 않게)
+ *   4. 쓴 파일을 다시 읽어 풀어서 표 수와 기록 수가 같은지 확인
  */
 import { createClient } from "@supabase/supabase-js";
 import { gzipSync, gunzipSync } from "node:zlib";
@@ -23,7 +24,9 @@ import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
 
 type TableCopy = { n: number; rows: unknown[] };
-type Exported = { taken_on: string | null; tables: Record<string, TableCopy> | null };
+type Exported = { taken_on: string; tables: Record<string, TableCopy> };
+type TableInfo = { n: number; taken_at: string };
+type Manifest = { taken_on: string | null; tables: Record<string, TableInfo> | null };
 
 const MAX_AGE_DAYS = 3;
 const MAX_SHORTFALL = 0.05;
@@ -49,13 +52,14 @@ async function main() {
 
   const sb = createClient(dbUrl, dbKey);
 
-  // 1) DB 안의 가장 최근 사본을 한 덩어리로 받는다
-  const { data, error } = await sb.rpc("hq_backup_export");
-  if (error) fail(`사본을 받지 못했습니다: ${error.message}`);
-  const exported = data as Exported;
-  if (!exported?.taken_on || !exported.tables) fail("사본이 비어 있습니다");
+  // 1) DB 안의 가장 최근 사본의 날짜와 표 목록을 받는다
+  const { data, error } = await sb.rpc("hq_backup_export_part");
+  if (error) fail(`사본 목록을 받지 못했습니다: ${error.message}`);
+  const manifest = data as Manifest | null;
+  if (!manifest?.taken_on || !manifest.tables) fail("사본이 비어 있습니다");
+  const exported: Exported = { taken_on: manifest.taken_on, tables: {} };
 
-  const names = Object.keys(exported.tables).sort();
+  const names = Object.keys(manifest.tables).sort();
   if (names.length === 0) fail("사본에 표가 하나도 없습니다");
 
   // 2) 사본이 너무 오래되지 않았는지
@@ -64,11 +68,23 @@ async function main() {
     fail(`사본 날짜가 ${exported.taken_on} 입니다. ${MAX_AGE_DAYS}일보다 오래됐습니다 (DB 안 사본 만들기가 멈췄는지 확인)`);
   }
 
-  // 3) 표마다 적힌 수와 실제 줄 수가 같은지, 기록 표가 지금 DB 와 크게 다르지 않은지
+  // 3) 표를 하나씩 받는다. 한 번에 다 받으면 DB 의 8초 제한에 걸린다 (2026-12-28 실패)
+  //    표마다 적힌 수와 실제 줄 수가 같은지, 기록 표가 지금 DB 와 크게 다르지 않은지도 본다
   for (const name of names) {
-    const t = exported.tables[name];
+    const want = manifest.tables[name];
+    const { data: part, error: partError } = await sb.rpc("hq_backup_export_part", {
+      p_taken_on: manifest.taken_on,
+      p_table: name,
+    });
+    if (partError) fail(`${name} 표를 받지 못했습니다: ${partError.message}`);
+    const t = part as (TableCopy & { taken_at: string }) | null;
+    if (!t) fail(`${name} 표가 사본에서 사라졌습니다 (받는 도중 사본이 다시 만들어졌을 수 있습니다)`);
+    if (t.taken_at !== want.taken_at || t.n !== want.n) {
+      fail(`${name}: 받는 도중 DB 안 사본이 다시 만들어졌습니다. 다시 실행해 주세요`);
+    }
     const got = Array.isArray(t.rows) ? t.rows.length : -1;
     if (got !== t.n) fail(`${name}: 적힌 수 ${t.n} 과 실제 줄 수 ${got} 가 다릅니다`);
+    exported.tables[name] = { n: t.n, rows: t.rows };
   }
   const events = exported.tables["hq_events"];
   if (!events || events.n === 0) fail("hq_events 가 사본에 없거나 0건입니다");
@@ -80,7 +96,7 @@ async function main() {
     fail(`사본의 기록 ${events.n}건이 지금 DB 의 ${count}건보다 5% 넘게 적습니다`);
   }
 
-  const total = names.reduce((sum, name) => sum + exported.tables![name].n, 0);
+  const total = names.reduce((sum, name) => sum + exported.tables[name].n, 0);
   const packed = gzipSync(Buffer.from(JSON.stringify(exported), "utf8"));
   const file = join(dir, `hq-${exported.taken_on}.json.gz`);
 
@@ -97,7 +113,7 @@ async function main() {
   writeFileSync(file, packed);
   const back = JSON.parse(gunzipSync(readFileSync(file)).toString("utf8")) as Exported;
   const backNames = Object.keys(back.tables ?? {});
-  const backTotal = backNames.reduce((sum, name) => sum + (back.tables![name].rows?.length ?? 0), 0);
+  const backTotal = backNames.reduce((sum, name) => sum + (back.tables[name].rows?.length ?? 0), 0);
   if (backNames.length !== names.length || backTotal !== total) {
     fail(`다시 읽은 파일이 다릅니다 (표 ${backNames.length}/${names.length}, 줄 ${backTotal}/${total})`);
   }
