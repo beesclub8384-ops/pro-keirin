@@ -387,6 +387,35 @@ export async function determineNextTarget(supabase: SupabaseClient): Promise<Tar
   return null;
 }
 
+/** 지난 며칠 중 출주표가 빠진 광명 경주일. 오래된 순서로 돌려준다 */
+const CATCH_UP_DAYS = 14;
+
+export async function findMissedTargets(supabase: SupabaseClient): Promise<TargetInfo[]> {
+  const kstNow = new Date(Date.now() + 9 * 60 * 60 * 1000);
+  const today = kstNow.toISOString().slice(0, 10);
+  const from = new Date(kstNow.getTime() - CATCH_UP_DAYS * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+  const { data: schedule, error: schedErr } = await supabase
+    .from("race_schedule")
+    .select("year, round, day, date")
+    .gte("date", from)
+    .lt("date", today)
+    .order("date", { ascending: true });
+  if (schedErr) throw new Error(`지난 일정 조회 실패: ${schedErr.message}`);
+  if (!schedule || schedule.length === 0) return [];
+
+  const { data: existing, error: existErr } = await supabase
+    .from("decision_card_pages")
+    .select("date")
+    .eq("venue", "광명")
+    .gte("date", from)
+    .lt("date", today);
+  if (existErr) throw new Error(`수집된 출주표 조회 실패: ${existErr.message}`);
+
+  const have = new Set((existing || []).map((p) => p.date));
+  return schedule.filter((s) => !have.has(s.date));
+}
+
 /** kcycle.or.kr에서 확정출주표 HTML 가져오기 (SPA — 선수 데이터용) */
 export async function fetchDecisionCardHtml(year: number, round: number, day: number): Promise<string> {
   const url = `https://www.kcycle.or.kr/race/card/decision/${year}/${round}/${day}`;
@@ -396,7 +425,7 @@ export async function fetchDecisionCardHtml(year: number, round: number, day: nu
 }
 
 /** kcycle popup/txt 페이지에서 실제 회차/일차를 검증 */
-export async function verifyRoundDay(year: number, round: number, day: number): Promise<boolean> {
+export async function verifyRoundDay(year: number, round: number, day: number, date?: string): Promise<boolean> {
   const url = `https://www.kcycle.or.kr/race/card/decision/popup/txt/${year}/${round}/${day}`;
   try {
     const res = await fetch(url);
@@ -407,7 +436,14 @@ export async function verifyRoundDay(year: number, round: number, day: number): 
     if (!match) return false;
     const actualRound = parseInt(match[1], 10);
     const actualDay = parseInt(match[2], 10);
-    return actualRound === round && actualDay === day;
+    if (actualRound !== round || actualDay !== day) return false;
+    // 날짜도 맞춘다. 예: "2026년 12월 26일 확정 출주표"
+    const d = html.replace(/<[^>]*>/g, " ").match(/(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일\s*확정/);
+    if (date && d) {
+      const actualDate = `${d[1]}-${d[2].padStart(2, "0")}-${d[3].padStart(2, "0")}`;
+      if (actualDate !== date) return false;
+    }
+    return true;
   } catch {
     return false;
   }
@@ -518,13 +554,11 @@ export async function seedPageToSupabase(
   return { racesCount: raceRows.length, entriesCount: totalEntries };
 }
 
-/** 메인: 타겟 결정 → HTML 수집 → 파싱 → Supabase 시딩 */
+/** 메인: 타겟 결정 → 빠진 지난 날 채우기 → 다음 경주일 수집 */
 export async function fetchAndSeedLatest(
   supabase: SupabaseClient,
   options?: { round?: number; day?: number; year?: number }
 ): Promise<FetchResult> {
-  let target: TargetInfo;
-
   if (options?.round && options?.day) {
     // CLI에서 --round --day 지정한 경우
     const now = new Date();
@@ -541,21 +575,45 @@ export async function fetchAndSeedLatest(
       .single();
 
     const date = schedRow?.date || kstNow.toISOString().slice(0, 10);
-    target = { year, round: options.round, day: options.day, date };
-  } else {
-    // 자동 타겟 결정
-    const auto = await determineNextTarget(supabase);
-    if (!auto) {
-      return { success: false, skipped: true, message: "수집할 출주표가 없습니다 (14일 이내 미수집 경주 없음)" };
-    }
-    target = auto;
+    return collectTarget(supabase, { year, round: options.round, day: options.day, date });
   }
 
+  // 1) 빠진 지난 날 채우기. 예약 실행이 밀려 경주일을 넘기면 그날 출주표가 영영 빠졌었다.
+  //    여기서 난 오류는 다음 경주일 수집을 막지 않고, 끝에서 실패로 알린다.
+  const errors: string[] = [];
+  try {
+    for (const missed of await findMissedTargets(supabase)) {
+      try {
+        const r = await collectTarget(supabase, missed);
+        console.log(`빠진 날 채우기 ${missed.date}: ${r.success ? "완료" : r.message}`);
+        if (!r.success && !r.skipped) errors.push(`${missed.date} ${r.message}`);
+      } catch (e) {
+        errors.push(`${missed.date} ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+  } catch (e) {
+    errors.push(e instanceof Error ? e.message : String(e));
+  }
+
+  // 2) 다음 경주일 수집
+  const auto = await determineNextTarget(supabase);
+  const result: FetchResult = auto
+    ? await collectTarget(supabase, auto)
+    : { success: false, skipped: true, message: "수집할 출주표가 없습니다 (14일 이내 미수집 경주 없음)" };
+
+  if (errors.length > 0) {
+    return { ...result, success: false, skipped: false, message: `빠진 날 채우기 실패: ${errors.join(" / ")}` };
+  }
+  return result;
+}
+
+/** 한 경주일의 출주표를 확인하고 저장한다 */
+async function collectTarget(supabase: SupabaseClient, target: TargetInfo): Promise<FetchResult> {
   console.log(`타겟: ${target.year}년 ${target.round}회차 ${target.day}일차 (${target.date})`);
 
   // 회차/일차 검증: popup/txt 페이지에서 실제 게시된 회차 확인
   // kcycle은 미게시 회차 요청 시 가장 최근 데이터를 반환하므로 반드시 검증 필요
-  const verified = await verifyRoundDay(target.year, target.round, target.day);
+  const verified = await verifyRoundDay(target.year, target.round, target.day, target.date);
   if (!verified) {
     console.log(`회차 불일치 - 스킵: ${target.round}회 ${target.day}일차 출주표가 아직 게시되지 않음`);
     return {

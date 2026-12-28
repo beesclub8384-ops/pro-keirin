@@ -39,6 +39,8 @@ type Venue = (typeof TARGET_VENUES)[number];
 const DELAY_MS = 500;
 /** 자동 수집 범위: 오늘부터 며칠 뒤까지 (수요일 실행 → 목요일 시작 회차 + 금요일까지) */
 const LOOKAHEAD_DAYS = 3;
+/** 빠진 날 채우기 범위: 지난 며칠까지 되돌아볼지 (예약 실행이 밀려 경주일을 넘긴 경우 대비) */
+const CATCH_UP_DAYS = 14;
 
 // ---------- 유틸 ----------
 function delay(ms: number): Promise<void> {
@@ -497,6 +499,18 @@ async function existingDates(year: number): Promise<Set<string>> {
   return dates;
 }
 
+/** 지난 날 중 창원·부산 출주표가 하나라도 저장된 날짜 (YYYY-MM-DD). 같은 페이지에서 두 곳을 함께 읽으므로 하나라도 있으면 수집된 날이다 */
+async function recentCollectedDates(fromYmd: string, beforeYmd: string): Promise<Set<string>> {
+  const { data, error } = await supabase
+    .from("decision_card_pages")
+    .select("date")
+    .in("venue", ["창원", "부산"])
+    .gte("date", toIsoDate(fromYmd))
+    .lt("date", toIsoDate(beforeYmd));
+  if (error) throw new Error(`수집된 출주표 조회 실패: ${error.message}`);
+  return new Set((data || []).map((r) => r.date as string));
+}
+
 // ---------- CLI ----------
 function parseArg(name: string): string | undefined {
   const idx = process.argv.indexOf(name);
@@ -548,13 +562,20 @@ async function main() {
 
   if (!dateArg) {
     // 자동 수집: 오늘~LOOKAHEAD_DAYS 일 뒤 경주일 전부 (전날 저녁 게시 대응, 연말 대비 다음 해 목록 포함)
+    //           + 지난 CATCH_UP_DAYS 일 중 출주표가 빠진 경주일
     const today = todayKstYmd();
     const until = addDaysYmd(today, LOOKAHEAD_DAYS);
-    console.log(`=== 자동 수집: ${today} ~ ${until} 경주일 ===`);
-    const years = [...new Set([today.slice(0, 4), until.slice(0, 4)])].map((y) => parseInt(y, 10));
+    const pastFrom = addDaysYmd(today, -CATCH_UP_DAYS);
+    const collected = await recentCollectedDates(pastFrom, today);
+    console.log(`=== 자동 수집: ${today} ~ ${until} 경주일 (+ ${pastFrom} 이후 빠진 날) ===`);
+    const years = [...new Set([pastFrom.slice(0, 4), today.slice(0, 4), until.slice(0, 4)])].map((y) => parseInt(y, 10));
     const entries = (await Promise.all(years.map((y) => fetchRcDates(y))))
       .flat()
-      .filter((e) => e.rcdate >= today && e.rcdate <= until)
+      .filter(
+        (e) =>
+          (e.rcdate >= today && e.rcdate <= until) ||
+          (e.rcdate >= pastFrom && e.rcdate < today && !collected.has(toIsoDate(e.rcdate)))
+      )
       .sort((a, b) => a.rcdate.localeCompare(b.rcdate));
     if (entries.length === 0) {
       console.log("  해당 기간 경주일 없음");
