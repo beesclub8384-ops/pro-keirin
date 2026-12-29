@@ -1,4 +1,3 @@
-import { gzipSync } from "node:zlib";
 import { NextResponse } from "next/server";
 import { gate } from "@/lib/gate";
 import { createAdminClient, fetchAllRows } from "@/lib/supabase";
@@ -64,7 +63,7 @@ export async function POST(req: Request) {
   const denied = await gate(req, body.password);
   if (denied) return denied;
   try {
-    return send(req, await run(body));
+    return send(await run(body));
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     if (e instanceof BadInput) return NextResponse.json({ error: message }, { status: 400 });
@@ -73,12 +72,9 @@ export async function POST(req: Request) {
   }
 }
 
-/** 기록이 늘어도 서버 응답 상한(4.5MB)에 닿지 않게 큰 응답은 눌러서 보낸다 */
-function send(req: Request, result: unknown): Response {
-  const json = JSON.stringify(result);
-  const headers = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
-  if (json.length < 100_000 || !/\bgzip\b/.test(req.headers.get("accept-encoding") ?? "")) return new Response(json, { headers });
-  return new Response(new Uint8Array(gzipSync(json)), { headers: { ...headers, "content-encoding": "gzip" } });
+/** 압축은 Next 와 Vercel 이 알아서 한다. 여기서 또 누르면 두 겹이 되어 브라우저가 읽지 못한다 */
+function send(result: unknown): Response {
+  return NextResponse.json(result, { headers: { "cache-control": "no-store" } });
 }
 
 /** 화면이 쓰는 칸만 받는다 */

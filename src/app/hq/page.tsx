@@ -44,6 +44,8 @@ async function postApi<T>(body: Record<string, unknown>): Promise<T> {
   });
   const json = await res.json().catch(() => null);
   if (!res.ok) throw new Error(json?.error ?? `요청 실패 (${res.status})`);
+  // 비밀번호는 맞았는데 답을 못 읽은 경우. 조용히 넘기면 로그인 화면에 그대로 머문다
+  if (json === null) throw new Error("서버의 답을 읽지 못했습니다. 비밀번호 문제는 아닙니다");
   return json as T;
 }
 
