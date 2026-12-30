@@ -3,6 +3,7 @@ import { getSupabase } from "@/lib/supabase";
 import racersData from "@/data/all-racer-names.json";
 import { getLatestGrades } from "@/lib/latest-grades";
 import { nameKey } from "@/lib/racer-names";
+import { loadUnionChangesSafe, todayKst, unionTypeAt } from "@/lib/union-changes";
 
 // 조직 분류는 DB(racer_profiles.union_type) 단일 소스에서 조회한다.
 //   union_type='pkru' → pro (프로경륜선수노조, 2노조)
@@ -104,6 +105,17 @@ export async function GET() {
         if (data.length < 1000) break;
         from += 1000;
       }
+    }
+
+    // 소속이 바뀐 선수는 오늘(한국시간)의 소속으로 고친다
+    const unionChanges = await loadUnionChangesSafe();
+    const now = todayKst();
+    for (const c of unionChanges) {
+      const key = nameKey(c.name);
+      if (!key) continue;
+      const type = unionTypeAt(unionChanges, { racerId: c.racer_id }, now, unionTypeByName.get(key) ?? null);
+      if (type) unionTypeByName.set(key, type);
+      else unionTypeByName.delete(key);
     }
 
     // 등급은 racer_profiles 최신 연도에서 읽는다 (명단 파일의 등급은 갱신되지 않는다)

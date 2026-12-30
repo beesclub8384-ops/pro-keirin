@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { gate } from "@/lib/gate";
 import { createAdminClient, fetchAllRows } from "@/lib/supabase";
+import { affiliationAt, loadUnionChanges } from "@/lib/union-changes";
 
 /**
  * 노조 분석(/union-stats) API — 비밀번호 인증 후 집계 결과를 내려준다.
@@ -296,8 +297,9 @@ async function formation(body: UnionStatsBody) {
   }
 
   const sb = createAdminClient();
-  const [affiliation, availableYears, races] = await Promise.all([
+  const [affiliation, changes, availableYears, races] = await Promise.all([
     loadAffiliation(sb),
+    loadUnionChanges(), // 실패하면 던진다 — 과거 경주를 지금 소속으로 잘못 세지 않는다
     formationYears(sb),
     fetchAllRows<FormationRaceRow>(
       sb
@@ -317,6 +319,12 @@ async function formation(body: UnionStatsBody) {
   for (const row of affiliation) {
     if (isCamp(row.camp)) campById.set(row.racer_id, row.camp);
   }
+  // 소속이 바뀐 선수는 경주일의 진영으로 센다 (바뀌기 전 경주는 옛 진영)
+  const campAt = (racerId: string, date: string): Camp | undefined => {
+    const at = affiliationAt(changes, (c) => c.racer_id === racerId, date);
+    if (!at) return campById.get(racerId);
+    return isCamp(at.camp) ? at.camp : undefined;
+  };
 
   interface Composition {
     key: string;
@@ -361,7 +369,7 @@ async function formation(body: UnionStatsBody) {
     let unknown = 0;
     for (const e of race.decision_card_entries ?? []) {
       if (e.is_absent === true) continue;
-      const camp = e.racer_id ? campById.get(e.racer_id) : undefined;
+      const camp = e.racer_id ? campAt(e.racer_id, page.date) : undefined;
       if (camp === "1") c1 += 1;
       else if (camp === "2") c2 += 1;
       else unknown += 1;

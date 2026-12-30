@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabase, fetchAllRows } from "@/lib/supabase";
 import { transformRaceWithResults } from "@/lib/db-transformers";
 import { nameKey, nameVariants } from "@/lib/racer-names";
+import { loadUnionChangesSafe, unionTypeAt } from "@/lib/union-changes";
 
 // 동적 라우트(searchParams 의존)라 revalidate 무효 → 응답 Cache-Control 헤더로 캐싱
 // 연도/회차 목록: 1시간 / 경주 상세: 5분
@@ -184,10 +185,19 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    // 배지는 경주일의 소속으로 붙인다 (소속이 바뀐 선수만 덮어쓴다)
+    const unionChanges = await loadUnionChangesSafe();
+    const dateByRace = new Map(raceRows.map((r) => [r.id as number, r.date as string]));
+
     // Attach training to result rows
     for (const r of resultRows) {
       (r as Record<string, unknown>).training = trainingByName.get(nameKey(r.name as string)) || "";
-      (r as Record<string, unknown>).union_type = unionTypeByName.get(r.name as string) ?? null;
+      (r as Record<string, unknown>).union_type = unionTypeAt(
+        unionChanges,
+        { name: (r.name as string) ?? "" },
+        dateByRace.get(r.race_id as number) ?? "",
+        unionTypeByName.get(r.name as string) ?? null,
+      );
     }
 
     // Group results by race_id

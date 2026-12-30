@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { loadUnionChangesSafe, unionTypeAt } from "@/lib/union-changes";
 import { getSupabase, fetchAllRows } from "@/lib/supabase";
 import { assembleDCPages } from "@/lib/db-transformers";
 import { compareRound, toRoundLabel } from "@/lib/round";
@@ -206,12 +207,24 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    // 배지는 경주일의 소속으로 붙인다 (소속이 바뀐 선수만 덮어쓴다)
+    const unionChanges = await loadUnionChangesSafe();
+    const dateByPage = new Map(pageRows.map((p) => [p.id as number, p.date as string]));
+    const dateByRace = new Map(
+      (raceRows as Array<{ id: number; page_id: number }>).map((r) => [r.id, dateByPage.get(r.page_id) ?? ""]),
+    );
+
     // Attach names + training to entries
     const enrichedEntries = entryRows.map((e) => ({
       ...e,
       name: nameMap.get(e.racer_id as string) || "",
       training: trainingMap.get(e.racer_id as string) || "",
-      union_type: unionTypeMap.get(e.racer_id as string) ?? null,
+      union_type: unionTypeAt(
+        unionChanges,
+        { racerId: (e.racer_id as string) ?? "" },
+        dateByRace.get(e.dc_race_id as number) ?? "",
+        unionTypeMap.get(e.racer_id as string) ?? null,
+      ),
     }));
 
     const pages = assembleDCPages(
