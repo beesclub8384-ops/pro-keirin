@@ -123,7 +123,7 @@ async function run(b: Body): Promise<unknown> {
         all<{ id: number; title: string }>("records", "id, title"),
         sb.from("hq_audit").select("id, at, table_name, row_id, action").order("id", { ascending: false }).limit(30),
         sb.from("hq_inbox").select("*").eq("status", "새것").order("id", { ascending: false }).limit(100),
-        sb.from("hq_runs").select("ran_at, result, found, note").order("id", { ascending: false }).limit(1),
+        sb.from("hq_runs").select("ran_at, result, found, note").eq("job", "아침 확인").order("id", { ascending: false }).limit(1),
       ]);
       if (inbox.error) throw new Error(inbox.error.message);
       if (run.error) throw new Error(run.error.message);
