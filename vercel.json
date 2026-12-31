@@ -14,7 +14,7 @@
     },
     {
       "path": "/api/cron/hq-body?t=pm",
-      "schedule": "15 9 * * *"
+      "schedule": "32 9 * * *"
     },
     {
       "path": "/api/cron/hq-mail",

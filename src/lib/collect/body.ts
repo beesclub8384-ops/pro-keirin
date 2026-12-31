@@ -70,8 +70,9 @@ export function alioBoard(html: string, url: string): Raw {
 }
 
 /** 알리오 보고서형(회의록·협약). 본문은 따로 불러오는 doc.html 에 있고, 담당자 이름 표는 잘라 낸다 */
-export function alioReport(doc: string): Raw {
-  const no = doc.match(/submission_no["'][^>]*value=["'](\d+)/)?.[1] ?? doc.match(/value=["'](\d+)["'][^>]*submission_no/)?.[1];
+export function alioReport(doc: string, frame = ""): Raw {
+  // 첨부 번호는 본문이 아니라 바깥 화면의 스크립트에 들어 있을 때가 많다
+  const no = [doc, frame].map((h) => h.match(/submission_no["'][^>]*value=["'](\d+)/)?.[1]).find(Boolean);
   const files = [...new Set([...doc.matchAll(/report_attach_down\('([^']+)'\)/g)].map((m) => m[1]))]
     .map((name) => ({ url: `https://www.alio.go.kr/download/dfile.json?${new URLSearchParams({ fileName: name, submissionNo: no ?? "" })}`, ext: extOf(name) }));
   if (files.length && !no) throw new Error("첨부 번호를 찾지 못했습니다");
@@ -83,7 +84,7 @@ async function readAlio(url: string): Promise<Raw> {
   if (!url.includes("itemReport.do")) return alioBoard(html, url);
   const path = html.match(/\/upload\/disclosure\/[\d/]+\/doc\.html/)?.[0];
   if (!path) throw new Error("보고서 본문 주소를 찾지 못했습니다");
-  return alioReport(await page(new URL(path, url).toString()));
+  return alioReport(await page(new URL(path, url).toString()), html);
 }
 
 export function mcstPage(html: string): Raw {
