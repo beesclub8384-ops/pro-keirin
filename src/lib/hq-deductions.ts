@@ -53,6 +53,9 @@ export async function parseDeductions(buf: Buffer): Promise<Sheet[]> {
       }
     }
     if (!head) continue;
+    // 제목 칸이 서로 바뀐 파일이 있었다(부산 2026년 43회차). 내용을 보고 번호 칸을 정한다
+    const ids = (c: number) => { let n = 0; for (let r = head + 1; r <= ws.rowCount; r++) if (/^\d{8}$/.test(flat(at(r, c)))) n++; return n; };
+    if (ids(cName) > 0 && ids(cId) === 0) [cId, cName] = [cName, cId];
     const top: string[] = [];
     for (let r = 1; r < head; r++) for (let c = 1; c <= wide; c++) {
       const v = at(r, c);
