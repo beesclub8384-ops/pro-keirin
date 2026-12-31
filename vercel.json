@@ -13,6 +13,10 @@
       "schedule": "5 21 * * *"
     },
     {
+      "path": "/api/cron/hq-body?t=pm",
+      "schedule": "15 9 * * *"
+    },
+    {
       "path": "/api/cron/hq-mail",
       "schedule": "30 20 * * *"
     },
