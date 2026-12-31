@@ -11,6 +11,7 @@ import { config } from "dotenv";
 config({ path: ".env.local" });
 
 import { createClient } from "@supabase/supabase-js";
+import { fetchBodies, logBodies } from "../src/lib/collect/body";
 import { collect } from "../src/lib/collect/run";
 
 async function main() {
@@ -27,6 +28,21 @@ async function main() {
       : o.state === "skip" ? "오늘은 건너뜀" : `실패 - ${o.error}`}`);
   }
   if (out.some((o) => o.state === "fail")) process.exitCode = 1;
+  // 서울 서버에서 안 열리는 누리집(창원레포츠파크)의 원문은 여기서 읽는다. 건수만 찍는다
+  if (!has("--dry-run") && !only && !deep) {
+    const sb = createClient(url!, key!);
+    const started = new Date();
+    try {
+      const bodies = await fetchBodies(sb, "pc", 15);
+      await logBodies(sb, "pc", started, bodies);
+      console.log(`원문 읽기: ${bodies.length}건, 못 엶 ${bodies.filter((b) => b.state === "못 엶").length}건`);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      await logBodies(sb, "pc", started, [], message);
+      console.error(`원문 읽기 실패: ${message}`);
+      process.exitCode = 1;
+    }
+  }
 }
 
 main().catch((e) => {

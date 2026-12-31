@@ -9,6 +9,10 @@
       "schedule": "0 20 * * *"
     },
     {
+      "path": "/api/cron/hq-body",
+      "schedule": "5 21 * * *"
+    },
+    {
       "path": "/api/cron/hq-mail",
       "schedule": "30 20 * * *"
     },
