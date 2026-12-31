@@ -40,7 +40,7 @@ const FIRST_COL = 1;
 const MONTH_COLS = 12;
 
 /** 엑셀 칸의 값을 숫자나 글자로 바꾼다 (수식은 계산된 값, 꾸민 글자는 이어 붙인 글자) */
-function plain(v: ExcelJS.CellValue): string | number | null {
+export function plain(v: ExcelJS.CellValue): string | number | null {
   if (v === null || v === undefined) return null;
   if (typeof v === "number") return v;
   if (typeof v === "string") return v.trim() === "" ? null : v.trim();
