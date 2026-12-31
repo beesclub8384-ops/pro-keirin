@@ -11,6 +11,7 @@ import {
   daysBetween, needsAnswer, todayKst,
   type HqData, type HqEvent, type HqForecast, type HqHealth, type HqOption, type HqSignal, type HqSignalData, type HqWatch,
 } from "@/lib/hq";
+import { Cards } from "./cards";
 import { Connect, Linked } from "./connect";
 import { FileBox, OpenOriginal, useFiles } from "./file-box";
 import { Health } from "./health";
@@ -775,6 +776,7 @@ export default function HqPage() {
         </TabsContent>
 
         <TabsContent value="today" className="space-y-4">
+          <Cards password={password} today={today} stamp={data} open={openRecord} />
           <Now data={data} today={today} password={password} drafts={drafts} open={openRecord} goCase={goCase} goTab={goTab} jump={jump} />
           <div id="hq-more" className="scroll-mt-28" />
           <AskPanel asks={asks} today={today} act={act} goCase={goCase} />
@@ -820,7 +822,7 @@ export default function HqPage() {
                 {data.audit.slice(0, 10).map((a) => (
                   <li key={a.id}>
                     {new Date(a.at).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "short", timeStyle: "short" })}{" "}
-                    {({ hq_cases: "사건", hq_events: "기록", hq_forecasts: "예측", hq_options: "대응안", hq_watch: "점검", hq_intake: "수집 현황" } as Record<string, string>)[a.table_name]}{" "}
+                    {({ hq_cases: "사건", hq_events: "기록", hq_forecasts: "예측", hq_options: "대응안", hq_watch: "점검", hq_intake: "수집 현황", hq_cards: "승인 카드" } as Record<string, string>)[a.table_name]}{" "}
                     {a.row_id}번 {a.action === "insert" ? "추가" : "수정"}
                   </li>
                 ))}

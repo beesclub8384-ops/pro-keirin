@@ -4,7 +4,7 @@ import { createAdminClient, fetchAllRows } from "@/lib/supabase";
 import {
   CASE_STATUS, DOC_ORG, DOC_PAGE, DOC_VIEWS, KINDS, LABELS, LEVELS, ORGS, OUTCOMES, OPTION_OUTCOMES, RESULTS, TIERS, VERIFIED, WATCH_RESULTS,
   snoozeDate, todayKst,
-  type HqAudit, type HqCase, type HqCaseSuggest, type HqFlow, type HqHealth, type HqLink, type HqNotice, type HqNoticeState, type HqRecordLinks, type HqTopic, type HqTopicDoc, type HqDoc, type HqDuesCount, type HqDuesImport, type HqEvent, type HqForecast, type HqInbox, type HqIntake, type HqOption, type HqPattern, type HqPayout, type HqRule, type HqRun, type HqSource, type HqUnionData, type HqUnit, type HqUnitEvent, type HqWatch,
+  type HqAudit, type HqCard, type HqCase, type HqCaseSuggest, type HqFlow, type HqHealth, type HqLink, type HqNotice, type HqNoticeState, type HqRecordLinks, type HqTopic, type HqTopicDoc, type HqDoc, type HqDuesCount, type HqDuesImport, type HqEvent, type HqForecast, type HqInbox, type HqIntake, type HqOption, type HqPattern, type HqPayout, type HqRule, type HqRun, type HqSource, type HqUnionData, type HqUnit, type HqUnitEvent, type HqWatch,
 } from "@/lib/hq";
 
 /**
@@ -130,6 +130,40 @@ async function run(b: Body): Promise<unknown> {
       if (audit.error) throw new Error(audit.error.message);
       return { cases, events, forecasts, options, watch, records, audit: audit.data as HqAudit[],
         inbox: inbox.data as HqInbox[], lastRun: (run.data[0] as HqRun | undefined) ?? null };
+    }
+
+    // 승인 카드. 검사가 끝나 올라온 것과 최근에 답한 것
+    case "cards": {
+      const { data, error } = await sb.from("hq_cards")
+        .select("id, kind, title, why_now, body, if_not, prepare, deadline, deadline_note, basis_events, status, answer, answered_at, snooze_until, done_on, done_note")
+        .in("status", ["올림", "승인", "거절", "나중에", "답함"]).order("id", { ascending: false }).limit(40);
+      if (error) throw new Error(error.message);
+      return { cards: data as HqCard[] };
+    }
+
+    // 누르기 전 상태까지 맞아야 바뀐다. 두 화면에서 겹쳐 눌러도 한 번만 된다
+    case "card-answer": {
+      const id = idOf(b);
+      const answer = pick(b, "answer", ["승인", "거절", "나중에", "답함", "되돌리기"] as const, "답");
+      const { data: c, error } = await sb.from("hq_cards").select("kind, status, deadline, done_on").eq("id", id).maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!c) throw new BadInput("카드를 찾을 수 없습니다. 새로고침해주세요");
+      const undo = answer === "되돌리기";
+      if (undo ? c.done_on || !["승인", "거절", "나중에", "답함"].includes(c.status) : !["올림", "나중에"].includes(c.status)) {
+        throw new BadInput(c.done_on ? "이미 준비가 끝난 카드입니다" : "이미 답하신 카드입니다. 새로고침해주세요");
+      }
+      if (!undo && answer !== "나중에" && (c.kind === "질문") !== (answer === "답함")) throw new BadInput("이 카드에는 쓸 수 없는 답입니다");
+      const today = todayKst();
+      const { data, error: e2 } = await sb.from("hq_cards").update(undo
+        ? { status: "올림", answer: null, answered_at: null, snooze_until: null }
+        : {
+          status: answer, answered_at: new Date().toISOString(),
+          answer: answer === "답함" ? text(b, "note", "답", 1000) : optText(b, "note", 1000),
+          snooze_until: answer === "나중에" ? snoozeDate(c.deadline ?? "9999-12-31", today) : null,
+        }).eq("id", id).eq("status", c.status).select("id");
+      if (e2) throw new Error(e2.message);
+      if (!data.length) throw new BadInput("그 사이에 카드가 바뀌었습니다. 새로고침해주세요");
+      return { ok: true };
     }
 
     // 계산이 몇 초 걸려 화면이 따로 부른다. 실패해도 나머지 화면은 그대로 보인다.

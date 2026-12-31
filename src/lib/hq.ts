@@ -142,6 +142,26 @@ export interface HqRun {
   note: string | null;
 }
 
+/** 태양에게 올리는 승인 카드와 질문. 승인은 화면에서만 된다 (DB 트리거 hq_card_lock) */
+export interface HqCard {
+  id: number;
+  kind: "결정" | "질문";
+  title: string;
+  why_now: string | null;
+  body: string | null;
+  if_not: string | null;
+  prepare: string | null;
+  deadline: string | null;
+  deadline_note: string | null;
+  basis_events: number[];
+  status: "올림" | "승인" | "거절" | "나중에" | "답함";
+  answer: string | null;
+  answered_at: string | null;
+  snooze_until: string | null;
+  done_on: string | null;
+  done_note: string | null;
+}
+
 export interface HqData {
   inbox: HqInbox[];
   lastRun: HqRun | null;
