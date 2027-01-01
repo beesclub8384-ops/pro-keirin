@@ -439,6 +439,20 @@ export interface HqUnionData {
   payouts: HqPayout[];
   duesImport: HqDuesImport | null;
   dues: HqDuesCount[];
+  duesCheck: HqDuesCheck[];
+  bankUntil: string | null;
+}
+
+/** 회차마다 탄 조합원 수, 공제 명단, 통장 입금을 나란히 놓은 것 (DB 함수 hq_dues_check). 이름은 없다 */
+export interface HqDuesCheck {
+  org: string;
+  year: number;
+  round: number;
+  start_on: string;
+  riders: number;
+  listed_n: number | null;
+  bank_n: number | null;
+  state: string;
 }
 
 /** 자료 수집 현황의 한 줄 (DB 보기 hq_intake_now). 모르는 수는 null */

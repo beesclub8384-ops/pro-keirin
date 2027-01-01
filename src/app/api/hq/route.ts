@@ -4,7 +4,7 @@ import { createAdminClient, fetchAllRows } from "@/lib/supabase";
 import {
   CASE_STATUS, DOC_ORG, DOC_PAGE, DOC_VIEWS, KINDS, LABELS, LEVELS, ORGS, OUTCOMES, OPTION_OUTCOMES, RESULTS, TIERS, VERIFIED, WATCH_RESULTS,
   snoozeDate, todayKst,
-  type HqAudit, type HqCard, type HqCase, type HqCaseSuggest, type HqFlow, type HqHealth, type HqLink, type HqNotice, type HqNoticeState, type HqRecordLinks, type HqTopic, type HqTopicDoc, type HqDoc, type HqDuesCount, type HqDuesImport, type HqEvent, type HqForecast, type HqInbox, type HqIntake, type HqOption, type HqPattern, type HqPayout, type HqRule, type HqRun, type HqSource, type HqUnionData, type HqUnit, type HqUnitEvent, type HqWatch,
+  type HqAudit, type HqCard, type HqCase, type HqCaseSuggest, type HqFlow, type HqHealth, type HqLink, type HqNotice, type HqNoticeState, type HqRecordLinks, type HqTopic, type HqTopicDoc, type HqDoc, type HqDuesCheck, HqDuesCount, type HqDuesImport, type HqEvent, type HqForecast, type HqInbox, type HqIntake, type HqOption, type HqPattern, type HqPayout, type HqRule, type HqRun, type HqSource, type HqUnionData, type HqUnit, type HqUnitEvent, type HqWatch,
 } from "@/lib/hq";
 
 /**
@@ -507,14 +507,18 @@ async function run(b: Body): Promise<unknown> {
 
     // 「조합」 탭: 조합원 수, 지급 표, 회비 표 요약. 회비는 칸이 많아 DB 가 센 요약만 받는다
     case "union": {
-      const [members, payouts, imp, dues] = await Promise.all([
+      const [members, payouts, imp, dues, check, bank] = await Promise.all([
         all<{ racer_id: string; grade: string | null }>("hq_members", "racer_id, grade", "racer_id"),
         all<HqPayout & { voided_at: string | null }>("hq_payouts"),
         sb.from("hq_dues_imports").select("*").order("id", { ascending: false }).limit(1),
         sb.rpc("hq_dues_summary"),
+        sb.rpc("hq_dues_check", { p_from: `${Number(todayKst().slice(0, 4)) - 1}-01-01` }),
+        sb.from("hq_bank_syncs").select("covers_to").order("covers_to", { ascending: false }).limit(1),
       ]);
       if (imp.error) throw new Error(imp.error.message);
       if (dues.error) throw new Error(dues.error.message);
+      if (check.error) throw new Error(check.error.message);
+      if (bank.error) throw new Error(bank.error.message);
       const byGrade: Record<string, number> = {};
       for (const m of members) byGrade[m.grade ?? "등급 없음"] = (byGrade[m.grade ?? "등급 없음"] ?? 0) + 1;
       const data: HqUnionData = {
@@ -522,6 +526,8 @@ async function run(b: Body): Promise<unknown> {
         payouts: payouts.filter((p) => !p.voided_at),
         duesImport: (imp.data[0] as HqDuesImport | undefined) ?? null,
         dues: (dues.data as HqDuesCount[] | null) ?? [],
+        duesCheck: (check.data as HqDuesCheck[] | null) ?? [],
+        bankUntil: (bank.data[0]?.covers_to as string | undefined) ?? null,
       };
       return data;
     }

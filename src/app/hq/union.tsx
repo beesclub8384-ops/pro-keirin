@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import type { HqDuesCount, HqPayout, HqUnionData } from "@/lib/hq";
+import type { HqDuesCheck, HqDuesCount, HqPayout, HqUnionData } from "@/lib/hq";
 
 /** 상황실 「조합」 탭: 조합원 수, 조합이 내보낸 돈(낙차위로금·경조사), 회비 표 요약 */
 
@@ -113,6 +113,49 @@ function Dues({ data }: { data: HqUnionData }) {
   );
 }
 
+/** 3사가 보낸 조합비가 탄 조합원 수와 맞는지. 안 맞는 까닭은 여기서 판단하지 않는다 */
+function DuesCheck({ data }: { data: HqUnionData }) {
+  const rows = data.duesCheck;
+  const isOdd = (r: HqDuesCheck) => /적음|많음|다름/.test(r.state);
+  const odd = rows.filter(isOdd).sort((a, b) => b.start_on.localeCompare(a.start_on));
+  const count = (org: string, test: (r: HqDuesCheck) => boolean) => rows.filter((r) => r.org === org && test(r)).length;
+  return (
+    <Card>
+      <CardHeader><CardTitle className="text-base">3사가 보낸 조합비 맞춰 보기</CardTitle></CardHeader>
+      <CardContent className="space-y-3">
+        <p className="text-base font-medium break-keep">
+          {data.bankUntil ? `통장은 ${day(data.bankUntil)}까지 있습니다.` : "아직 통장을 읽지 않았습니다."}
+        </p>
+        <ul className="divide-y rounded-md border">
+          {["광명", "창원", "부산"].map((org) => (
+            <li key={org} className="px-3 py-2 text-base break-keep">
+              <b>{org}</b>: 맞음 {count(org, (r) => r.state === "맞음")}, 다름 {count(org, isOdd)}, 통장 기다림 {count(org, (r) => r.state.endsWith("통장 기다림") && !isOdd(r))}
+            </li>
+          ))}
+        </ul>
+        {odd.length > 0 && (
+          <details>
+            <summary className="cursor-pointer text-base underline">다른 회차 보기 ({odd.length}개)</summary>
+            <ul className="mt-2 divide-y rounded-md border">
+              {odd.map((r) => (
+                <li key={`${r.org}-${r.year}-${r.round}`} className="px-3 py-2">
+                  <p className="text-base break-keep">{r.org} {r.year}년 {r.round}회차 · {r.state}</p>
+                  <p className="text-sm text-muted-foreground break-keep">
+                    {day(r.start_on)} 시작 · 탄 조합원 {r.riders}명 · 명단 {r.listed_n === null ? "없음" : `${r.listed_n}명`} · 통장 {r.bank_n === null ? "아직" : `${r.bank_n}명분`}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+        <p className="text-sm text-muted-foreground break-keep">
+          한 명분은 6만원입니다. 지금 조합원 명단으로 세므로, 그 회차 뒤에 가입한 사람이 있으면 실제보다 많이 셉니다. 다르다고 해서 누가 안 냈다는 뜻은 아닙니다.
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
+
 export function Union({ password }: { password: string }) {
   const [data, setData] = useState<HqUnionData | null>(null);
   const [error, setError] = useState("");
@@ -143,6 +186,7 @@ export function Union({ password }: { password: string }) {
           <p className="text-sm text-muted-foreground break-keep">사이트의 노조 소속 표에서 우리 조합으로 적힌 선수입니다.</p>
         </CardContent>
       </Card>
+      <DuesCheck data={data} />
       <Payouts payouts={data.payouts} />
       <Dues data={data} />
     </div>

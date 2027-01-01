@@ -200,6 +200,9 @@ export async function parseDues(buf: Buffer): Promise<DuesParse | null> {
  * 회비 장부가 없으면 null (그때는 평소처럼 AI 가 읽는다).
  */
 export async function importDuesIfLedger(sb: SupabaseClient, paths: string[], names: string[]): Promise<HqDraft | null> {
+  // 통장 거래내역에는 이름과 계좌가 줄줄이 있다. 어떤 형식이든 AI 에게 넘기지 않고 멈춘다
+  const bank = names.find((n) => /거래\s*내역|통장/.test(n.normalize("NFC")));
+  if (bank) throw new Error(`${bank}: 통장 거래내역으로 보여 읽지 않았습니다. AI 에게 보내지 않았습니다. 원드라이브에 넣어 주세요`);
   for (let i = 0; i < paths.length; i++) {
     if (paths[i].split(".").pop()?.toLowerCase() !== "xlsx") continue;
     const { data, error } = await sb.storage.from(FILE_BUCKET).download(paths[i]);
