@@ -217,7 +217,8 @@ export async function GET(request: NextRequest) {
     // Attach names + training to entries
     const enrichedEntries = entryRows.map((e) => ({
       ...e,
-      name: nameMap.get(e.racer_id as string) || "",
+      // 명단에 아직 없는 선수(신인)는 출주표에 적힌 이름을 쓴다
+      name: nameMap.get(e.racer_id as string) || (e.racer_name as string | null) || "",
       training: trainingMap.get(e.racer_id as string) || "",
       union_type: unionTypeAt(
         unionChanges,

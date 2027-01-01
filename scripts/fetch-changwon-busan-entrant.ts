@@ -99,6 +99,7 @@ interface RcDateEntry {
 interface Entry {
   backNo: number;
   racerId: string;
+  racerName: string | null;
   generation: number | null;
   age: number | null;
   trainingSite: string | null;
@@ -152,17 +153,20 @@ async function fetchRcDates(year: number): Promise<RcDateEntry[]> {
 function parseFirstCell(html: string): {
   backNo: number | null;
   racerId: string | null;
+  racerName: string | null;
   generation: number | null;
   age: number | null;
 } {
   const backMatch = html.match(/racer_color_(\d+)/);
   const idMatch = html.match(/\/racer\/(\d+)/);
+  const nameMatch = html.match(/<a\b[^>]*\/racer\/\d+[^>]*>([\s\S]*?)<\/a>/);
   // "15기" "45세" 형태에서 숫자 추출
   const genMatch = html.match(/>(\d+)기</) || html.match(/(\d+)\s*기/);
   const ageMatch = html.match(/>(\d+)세</) || html.match(/(\d+)\s*세/);
   return {
     backNo: backMatch ? parseInt(backMatch[1], 10) : null,
     racerId: idMatch ? idMatch[1] : null,
+    racerName: nameMatch ? stripTags(nameMatch[1]) || null : null,
     generation: genMatch ? parseInt(genMatch[1], 10) : null,
     age: ageMatch ? parseInt(ageMatch[1], 10) : null,
   };
@@ -219,6 +223,7 @@ function parseEntryRow(tr: string): Entry | null {
   return {
     backNo: first.backNo,
     racerId: first.racerId,
+    racerName: first.racerName,
     generation: first.generation,
     age: first.age,
     trainingSite: stripTags(tds[3]) || null,
@@ -404,6 +409,7 @@ async function seedToSupabase(page: PageCard): Promise<{ pages: number; races: n
         dc_race_id: dcRaceId,
         back_no: e.backNo,
         racer_id: e.racerId,
+        racer_name: e.racerName,
         generation: e.generation,
         age: e.age,
         photo_url: e.racerId ? `https://kcycle.or.kr/player/${e.racerId}.jpg` : null,

@@ -12,6 +12,7 @@ import { SupabaseClient } from "@supabase/supabase-js";
 interface RacerEntry {
   backNo: number;
   racerId: string;
+  racerName: string;
   generation: number;
   age: number;
   photoUrl: string;
@@ -185,6 +186,9 @@ function parseEntryTable(tableHtml: string): RacerEntry[] {
     if (!raceridMatch) continue;
 
     const racerId = raceridMatch[1];
+    // 이름은 선수 팝업 링크의 글자. 명단에 아직 없는 신인도 출주표에는 이름이 있다
+    const nameMatch = cell0.match(/<a\b[^>]*fnRacer\.popup\([^>]*>([\s\S]*?)<\/a>/);
+    const racerName = nameMatch ? cellText(nameMatch[1]) : "";
     const backNoMatch = cellText(cell0).match(/^(\d)/);
     const backNo = backNoMatch ? parseInt(backNoMatch[1]) : 0;
 
@@ -200,7 +204,7 @@ function parseEntryTable(tableHtml: string): RacerEntry[] {
       const photoUrl = photoMatch ? photoMatch[1] : "";
 
       entries.push({
-        backNo, racerId, generation, age, photoUrl, isAbsent: true,
+        backNo, racerId, racerName, generation, age, photoUrl, isAbsent: true,
         winRateVenue: 0, top2RateVenue: 0, top3RateVenue: 0,
         winRateTotal: 0, top2RateTotal: 0, top3RateTotal: 0,
         place1st: 0, place2nd: 0, place3rd: 0,
@@ -247,7 +251,7 @@ function parseEntryTable(tableHtml: string): RacerEntry[] {
     const performanceRank = ct(14);
 
     entries.push({
-      backNo, racerId, generation, age, photoUrl, isAbsent: false,
+      backNo, racerId, racerName, generation, age, photoUrl, isAbsent: false,
       winRateVenue, top2RateVenue, top3RateVenue,
       winRateTotal: 0, top2RateTotal: 0, top3RateTotal: 0,
       place1st, place2nd, place3rd,
@@ -515,6 +519,7 @@ export async function seedPageToSupabase(
       dc_race_id: dcRaceId,
       back_no: e.backNo,
       racer_id: e.racerId || null,
+      racer_name: e.racerName || null,
       generation: e.generation || null,
       age: e.age || null,
       photo_url: e.photoUrl || null,
